@@ -6,7 +6,7 @@
 // the hidden Sign out button) are App's: it remounts the views and passes no
 // session to the chrome while this is shown.
 //
-// With --sso-config the card also lists the configured identity providers.
+// With --sso-config the card also lists the configured identity providers, and with\n// --github-sign-in a Sign in with GitHub link to /api/github-signin/start.
 // Each is a plain link: /api/sso/start redirects to the provider, and a failed
 // sign-in comes back as #ssoError=<message>.
 import { useEffect, useState } from "react";
@@ -18,16 +18,16 @@ import { paramsOf } from "../router";
 let pendingSsoError = typeof location === "undefined" ? "" : paramsOf(location.hash).get("ssoError") ?? "";
 const takeSsoError = () => { const message = pendingSsoError; pendingSsoError = ""; return message; };
 
-type SignInOptions = { sso: { id: string; label: string }[]; tokens: boolean };
+type SignInOptions = { sso: { id: string; label: string }[]; github: string | null; tokens: boolean };
 
 export function LoginView({ onSignedIn }: { onSignedIn: () => void }) {
   const [error, setError] = useState("");
   const [ssoError] = useState(takeSsoError);
-  const [options, setOptions] = useState<SignInOptions>({ sso: [], tokens: true });
+  const [options, setOptions] = useState<SignInOptions>({ sso: [], github: null, tokens: true });
   useEffect(() => {
     let live = true;
     api<Session>("/api/session").then(
-      session => { if (live && session.sso) setOptions({ sso: session.sso, tokens: session.tokens !== false }); },
+      session => { if (live && (session.sso || session.githubSignIn)) setOptions({ sso: session.sso ?? [], github: session.githubSignIn?.label ?? null, tokens: session.tokens !== false }); },
       () => {},
     );
     return () => { live = false; };
@@ -36,7 +36,7 @@ export function LoginView({ onSignedIn }: { onSignedIn: () => void }) {
     <section className="card login">
       <p className="eyebrow">AIDLC DASHBOARD</p>
       <h1>Open Portfolio</h1>
-      {options.sso.length > 0 && (
+      {(options.sso.length > 0 || options.github) && (
         <div className="sso-options">
           <p className="subtitle">Sign in with your organization account.</p>
           {options.sso.map(provider => (
@@ -61,7 +61,7 @@ export function LoginView({ onSignedIn }: { onSignedIn: () => void }) {
             })();
           }}
         >
-          <p className="subtitle">{options.sso.length > 0 ? "Or use" : "Use"} the access token issued by your dashboard administrator.</p>
+          <p className="subtitle">{options.sso.length > 0 || options.github ? "Or use" : "Use"} the access token issued by your dashboard administrator.</p>
           <div className="field">
             <label htmlFor="access-token">Access token</label>
             <input id="access-token" type="password" required autoComplete="off" />

@@ -18,7 +18,7 @@ const { positionals, values: flags } = parseArgs({
     "project-name": { type: "string" }, intent: { type: "string" }, title: { type: "string" },
     output: { type: "string" }, version: { type: "string" }, source: { type: "string" },
     interval: { type: "string" }, plan: { type: "string" }, preview: { type: "boolean" }, port: { type: "string" },
-    host: { type: "string" }, "auth-file": { type: "string" }, "sso-config": { type: "string" }, "public-origin": { type: "string" },
+    host: { type: "string" }, "auth-file": { type: "string" }, "sso-config": { type: "string" }, "github-sign-in": { type: "string" }, "public-origin": { type: "string" },
     "no-watch": { type: "boolean" }, "no-milestones": { type: "boolean" }, format: { type: "string" },
     status: { type: "string" }, help: { type: "boolean" }, "work-item": { type: "string" },
     repository: { type: "string" }, branch: { type: "string" }, name: { type: "string" },
@@ -55,6 +55,7 @@ Serve: --port 4380 --host 127.0.0.1 --no-watch
        --engineering-url <local-url> (optional local Engineering companion)
 Git: --history-limit 500 --interval 60 --project <access-project-id>
 Shared: --auth-file <users.json> and/or --sso-config <sso.json> (OpenID Connect sign-in)
+        and/or --github-sign-in <github.json> (Sign in with GitHub, access from GitHub)
         --public-origin <https-origin>
 
 The Portfolio dashboard reads AIDLC audits from committed Git snapshots. Background Git
@@ -64,7 +65,7 @@ try {
   if (flags.help) console.log(help);
   else if (command === "serve") {
     const app = startServer({ data, port: flags.port ? Number(flags.port) : 4380, host: flags.host,
-      authFile: flags["auth-file"], ssoConfig: flags["sso-config"], publicOrigin: flags["public-origin"], background: !flags["no-watch"],
+      authFile: flags["auth-file"], ssoConfig: flags["sso-config"], githubSignIn: flags["github-sign-in"], publicOrigin: flags["public-origin"], background: !flags["no-watch"],
       legacyCapture: flags["legacy-capture"], engineeringUrl: flags["engineering-url"] });
     console.log(`AIDLC Dashboard is running at ${app.server.url}\nData: ${data}\nRepository sync: ${flags["no-watch"] ? "manual" : "configured interval (60 seconds by default)"}`);
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { app.stop(); process.exit(0); });

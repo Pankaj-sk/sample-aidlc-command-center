@@ -43,7 +43,8 @@ and the [launch options](../docs/linked-views.md).
 To host Portfolio for a team, follow the [deployment guide](../docs/deployment.md#2-team-hosted-portfolio).
 People sign in with per-user access tokens (`--auth-file`), your organization's
 identity provider through OpenID Connect (`--sso-config`, see
-[single sign-on](docs/single-sign-on.md)), or both.
+[single sign-on](docs/single-sign-on.md)), GitHub organization and team membership
+(`--github-sign-in`, see [sign in with GitHub](docs/github-sign-in.md)), or a mix.
 
 ### Configuration
 
@@ -53,6 +54,7 @@ identity provider through OpenID Connect (`--sso-config`, see
 | Listen address and port | `--host`, `--port` | `127.0.0.1:4380` |
 | Access tokens for a shared dashboard | `--auth-file <users.json>` ([format](../docs/deployment.md#22-create-the-access-file)) | none: local mode, no sign-in |
 | Single sign-on providers and group mappings | `--sso-config <sso.json>` ([format](docs/single-sign-on.md#2-write-the-configuration), [example](docs/sso.example.json)) | none |
+| Sign in with GitHub, team roles, and repository access | `--github-sign-in <github.json>` ([setup and format](docs/github-sign-in.md)) | none |
 | Public HTTPS origin behind your proxy | `--public-origin <https-origin>` | none; required with a non-loopback `--host` |
 | Repository connections and provider OAuth apps | **Connect your organization** in the browser ([setup](docs/provider-connections.md)) | none |
 | Background Git sync | `--no-watch` to turn off | on, every 60 seconds per repository |

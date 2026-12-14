@@ -4,7 +4,16 @@ import { randomBytes } from "node:crypto";
 
 export type SessionRecord =
   | { kind: "token"; id: string; tokenSha256: string; expires: number }
-  | { kind: "sso"; provider: string; subject: string; name: string; groups: string[]; expires: number };
+  | { kind: "sso"; provider: string; subject: string; name: string; groups: string[]; expires: number }
+  | GithubSession;
+// The user token lives only in this in-memory record. It is never serialized, logged, or returned by any endpoint.
+export interface GithubSession {
+  kind: "github"; login: string; id: number; name: string; avatarUrl: string; teams: string[]; token: string;
+  organization: string; checkedAt: number;
+  /** Project ids of connected repositories the user can read; null until repository access has been checked. */
+  repoProjects: string[] | null;
+  expires: number;
+}
 export interface PendingSignIn { provider: string; verifier: string; nonce: string; binding: string; expires: number }
 
 // Sessions are in memory by design: a restart signs everyone out.

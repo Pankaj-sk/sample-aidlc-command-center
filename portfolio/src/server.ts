@@ -17,9 +17,10 @@ import type { ProviderAdapters } from "./provider-adapters.ts";
 import { Sessions } from "./sessions.ts";
 import type { OidcFetch } from "./oidc.ts";
 import { SSO_BINDING_COOKIE, SSO_CALLBACK_PATH, SSO_START_PATH, SsoSignIn } from "./sso-api.ts";
+import { GITHUB_SIGNIN_CALLBACK_PATH, GITHUB_SIGNIN_COOKIE, GITHUB_SIGNIN_START_PATH, GithubSignIn, githubRepo, type GithubClientOptions } from "./github-signin.ts";
 
 interface User extends Principal { id: string; tokenSha256: string }
-export interface ServerOptions { data: string; port?: number; host?: string; authFile?: string; publicOrigin?: string; ssoConfig?: string; ssoFetch?: OidcFetch; background?: boolean; legacyCapture?: boolean; providerAdapters?: ProviderAdapters; providerAuthTransport?: AuthTransport; engineeringUrl?: string; uiDir?: string }
+export interface ServerOptions { data: string; port?: number; host?: string; authFile?: string; publicOrigin?: string; ssoConfig?: string; ssoFetch?: OidcFetch; githubSignIn?: string; githubSignInClient?: GithubClientOptions; background?: boolean; legacyCapture?: boolean; providerAdapters?: ProviderAdapters; providerAuthTransport?: AuthTransport; engineeringUrl?: string; uiDir?: string }
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers }
 });
@@ -38,13 +39,17 @@ function parseFilters(url: URL): Filters {
 }
 export function startServer(options: ServerOptions) {
   const host = options.host ?? "127.0.0.1", port = options.port ?? 4380;
-  // Shared mode: every API request needs an access token, an SSO session, or both kinds of sign-in.
-  const shared = !!(options.authFile || options.ssoConfig);
-  if (!LOOPBACK.includes(host) && !shared) fail("auth_required", "Shared binding requires --auth-file or --sso-config, and a configured public origin.");
+  // Shared mode: every API request needs an access token, an SSO session, a GitHub session, or any mix of them.
+  const shared = !!(options.authFile || options.ssoConfig || options.githubSignIn);
+  if (!LOOPBACK.includes(host) && !shared) fail("auth_required", "Shared binding requires --auth-file, --sso-config, or --github-sign-in, and a configured public origin.");
   if (!LOOPBACK.includes(host) && !options.publicOrigin) fail("origin_required", "Shared binding requires --public-origin.");
   if (options.publicOrigin && new URL(options.publicOrigin).protocol !== "https:") fail("https_required", "The shared public origin must use HTTPS.");
   // Validated before storage opens, so a bad file fails fast without leaking handles.
   const sso = options.ssoConfig ? new SsoSignIn(options.ssoConfig, options.ssoFetch) : null;
+  // The repository list is read on demand, so it may refer to the service created below.
+  const githubSignIn = options.githubSignIn
+    ? new GithubSignIn(options.githubSignIn, () => repositories.store.all().flatMap(r => githubRepo(r.repository) ?? []), options.githubSignInClient)
+    : null;
   const data = resolve(options.data), store = new Store(data);
   const uiDir = resolve(options.uiDir ?? join(import.meta.dir, "..", "ui", "dist"));
   // A local companion's per-run URL must never be exposed by a shared deployment.
@@ -90,13 +95,19 @@ export function startServer(options: ServerOptions) {
     const digest = hash(token);
     return users().find(u => timingSafeEqual(Buffer.from(u.tokenSha256, "hex"), Buffer.from(digest, "hex")));
   };
-  const authenticate = (req: Request): Principal | null => {
+  const authenticate = async (req: Request): Promise<Principal | null> => {
     if (!shared) return LOCAL_ADMIN;
     const auth = req.headers.get("Authorization");
     if (auth?.startsWith("Bearer ")) return tokenUser(auth.slice(7)) ?? null;
-    const session = sessions.get(cookieValue(req, "aidlc_session"));
+    const sessionId = cookieValue(req, "aidlc_session"), session = sessions.get(sessionId);
     if (!session) return null;
     if (session.kind === "sso") return sso?.principal(session) ?? null;
+    if (session.kind === "github") {
+      // Membership is re-checked with GitHub when stale; a removed member's session ends here.
+      const resolved = await githubSignIn?.resolve(session);
+      if (resolved?.ended) sessions.delete(sessionId);
+      return resolved?.principal ?? null;
+    }
     return users().find(u => u.id === session.id && u.tokenSha256 === session.tokenSha256) ?? null;
   };
   const requireAdmin = (p: Principal) => { if (p.role !== "admin") fail("forbidden", "Administrator access is required.", 403); };
@@ -171,11 +182,43 @@ export function startServer(options: ServerOptions) {
           }
           return new Response(null, { status: 303, headers });
         }
-        const principal = authenticate(req);
+        if (githubSignIn && req.method === "GET" && (url.pathname === GITHUB_SIGNIN_START_PATH || url.pathname === GITHUB_SIGNIN_CALLBACK_PATH)) {
+          const githubRedirect = redirectUri.slice(0, -OAUTH_CALLBACK_PATH.length) + GITHUB_SIGNIN_CALLBACK_PATH;
+          // Both routes are browser navigations, so failures return to the sign-in card instead of showing JSON.
+          const headers = new Headers({ ...securityHeaders, "Cache-Control": "no-store" });
+          try {
+            if (url.pathname === GITHUB_SIGNIN_START_PATH) {
+              throttle(req, server);
+              const { location, binding } = githubSignIn.start(githubRedirect);
+              // Lax, not Strict: GitHub's redirect back is a cross-site navigation, and the callback must see this cookie.
+              headers.append("Set-Cookie", `${GITHUB_SIGNIN_COOKIE}=${binding}; HttpOnly; SameSite=Lax; Path=/api/github-signin; Max-Age=600${secure}`);
+              headers.set("Location", location);
+              return new Response(null, { status: 303, headers });
+            }
+            // GitHub redirects the browser here: no session or CSRF token yet, so the
+            // single-use state and the binding cookie set by /start authorize the request.
+            headers.append("Set-Cookie", `${GITHUB_SIGNIN_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/github-signin; Max-Age=0${secure}`);
+            const record = await githubSignIn.complete(url, cookieValue(req, GITHUB_SIGNIN_COOKIE), githubRedirect);
+            headers.append("Set-Cookie", `aidlc_session=${sessions.create(record)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${githubSignIn.sessionSeconds()}${secure}`);
+            headers.set("Location", "/");
+          } catch (error) {
+            const message = error instanceof AppError ? error.message : "Sign-in could not be completed. Try again.";
+            if (!(error instanceof AppError)) console.error("GitHub sign-in failed:", error instanceof Error ? error.name : "Unknown error");
+            headers.set("Location", "/#" + new URLSearchParams({ ssoError: message }));
+          }
+          return new Response(null, { status: 303, headers });
+        }
+        const principal = await authenticate(req);
+        // The GitHub identity is reported only for a browser session, never for a bearer token.
+        const identity = principal && !req.headers.get("Authorization")?.startsWith("Bearer ") ? sessions.get(cookieValue(req, "aidlc_session")) : null;
+        const githubUser = identity?.kind === "github" ? identity : null;
         if (url.pathname === "/api/session" && req.method === "GET") return json({
           authenticated: !!principal, principal: principal ? { name: principal.name, role: principal.role, projects: principal.projects } : null,
-          mode: shared ? "shared" : "local", csrf, version: "0.3.0",
-          ...(sso ? { sso: sso.list(), tokens: !!options.authFile } : {}),
+          mode: githubUser ? "github" : shared ? "shared" : "local", csrf, version: "0.3.0",
+          ...(sso ? { sso: sso.list() } : {}),
+          ...(githubSignIn ? { githubSignIn: githubSignIn.info() } : {}),
+          ...(sso || githubSignIn ? { tokens: !!options.authFile } : {}),
+          ...(githubUser ? { github: { login: githubUser.login, avatarUrl: githubUser.avatarUrl } } : {}),
           ...(principal && links.engineering ? { links } : {})
         }, 200, securityHeaders);
         if (req.method !== "GET" && req.method !== "HEAD" && !req.headers.get("Authorization")?.startsWith("Bearer ") && req.headers.get("X-CSRF-Token") !== csrf) fail("csrf", "Refresh the dashboard and retry.", 403);

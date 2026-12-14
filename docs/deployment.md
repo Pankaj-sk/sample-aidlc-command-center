@@ -101,6 +101,8 @@ Write the access file somewhere only the service user can read (`chmod 600`), ou
 
 To sign people in with your organization's identity provider instead of, or as well as, tokens, follow [single sign-on](../portfolio/docs/single-sign-on.md) and add `--sso-config` in the next step. Keep at least one `admin` token as a break-glass account if the IdP is unavailable.
 
+To let people sign in with GitHub and take their access from your GitHub organization and teams, follow [sign in with GitHub](../portfolio/docs/github-sign-in.md) and add `--github-sign-in` in the next step.
+
 Roles are `viewer`, `reviewer`, and `admin`. `projects: ["*"]` grants every workspace. Connecting repositories, global collection, and rebuild need a workspace administrator. The file is re-read on every request, so removing a user or rotating a token takes effect immediately. See [access and deployment](../portfolio/docs/audit-reference.md#access-and-deployment) for the full model.
 
 ### 2.3 Run the server
@@ -114,14 +116,16 @@ bun run serve:portfolio \
   --public-origin https://portfolio.example.com \
   --port 4380
 # optional: --sso-config /etc/aidlc-portfolio/sso.json
+# optional: --github-sign-in /etc/aidlc-portfolio/github.json
 ```
 
 The server enforces these rules on startup:
 
 - `--public-origin` must be an `https://` origin.
-- Binding to anything other than `127.0.0.1`, `localhost`, or `::1` with `--host` is refused unless `--public-origin` and at least one of `--auth-file` or `--sso-config` are set. Prefer loopback plus a proxy on the same host.
+- Binding to anything other than `127.0.0.1`, `localhost`, or `::1` with `--host` is refused unless `--public-origin` and at least one of `--auth-file`, `--sso-config`, or `--github-sign-in` are set. Prefer loopback plus a proxy on the same host.
 - Requests whose `Host` header is not loopback or the public origin's host are rejected, so the proxy must forward the original host.
 - With `--sso-config`, an invalid single sign-on file or a client secret file readable by other users stops startup.
+- With `--github-sign-in`, an invalid configuration file or an unreadable client secret file stops startup. The permission check applies on Linux and macOS only.
 
 Example nginx server block (certificate management is up to your environment):
 
@@ -141,7 +145,7 @@ server {
 }
 ```
 
-Users sign in with their token or, with `--sso-config`, through your identity provider (either way an HttpOnly, SameSite=Strict, Secure session cookie). API clients send `Authorization: Bearer <token>`. Register `https://<public-origin>/api/sso/callback` as the redirect URI with your IdP.
+Users sign in with their token or, with `--sso-config`, through your identity provider (either way an HttpOnly, SameSite=Strict, Secure session cookie). API clients send `Authorization: Bearer <token>`. Register `https://<public-origin>/api/sso/callback` as the redirect URI with your IdP. With `--github-sign-in`, register `https://<public-origin>/api/github-signin/callback` as the callback URL of your GitHub App or OAuth App.
 
 ### 2.4 Keep it running
 

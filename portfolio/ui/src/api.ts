@@ -7,7 +7,9 @@
 
 export type Principal = { name: string; role: string; projects: string[] };
 export type Session = { authenticated: boolean; csrf?: string; mode?: string; principal: Principal; links?: { engineering?: string };
-  /** Configured identity providers, present only with --sso-config. */ sso?: { id: string; label: string }[]; tokens?: boolean };
+  /** Configured identity providers, present only with --sso-config. */ sso?: { id: string; label: string }[]; tokens?: boolean;
+  /** Present only with --github-sign-in. */ githubSignIn?: { label: string };
+  /** The GitHub account of a signed-in GitHub session. */ github?: { login: string; avatarUrl: string } };
 export type Publication = { sha?: string; id?: string; at?: string };
 
 export class ApiError extends Error {
