@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { capture, discover, exportSource, loadConfig, registerSource, saveConfig, watchTick } from "./exporter.ts";
 import { validateSnapshot } from "./contract.ts";
@@ -136,7 +136,7 @@ export function startServer(options: ServerOptions) {
             // Contain the path: a request may not climb out of the assets folder.
             const base = resolve(uiDir, "assets");
             const target = resolve(base, decodeURIComponent(url.pathname.slice("/assets/".length)));
-            if (!target.startsWith(base + "/") || !existsSync(target) || !statSync(target).isFile()) return json({ error: "not_found", message: "Page not found." }, 404);
+            if (!target.startsWith(base + sep) || !existsSync(target) || !statSync(target).isFile()) return json({ error: "not_found", message: "Page not found." }, 404);
             const file = Bun.file(target);
             return new Response(file, { headers: { ...securityHeaders, "Content-Type": file.type || "application/octet-stream", "Cache-Control": "public, max-age=31536000, immutable" } });
           }
