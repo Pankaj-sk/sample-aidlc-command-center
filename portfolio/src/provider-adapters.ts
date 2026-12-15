@@ -187,11 +187,23 @@ function normalizeRepository(c: ConnectionInput, r: any): ProviderRepository {
   return { key, name, fullName: `${project}/${name}`, description: String(r.project?.description || ""), private: r.project?.visibility !== "public",
     archived: false, disabled: !!r.isDisabled, defaultBranch: r.defaultBranch?.replace(/^refs\/heads\//, "") || null, cloneUrl: webUrl, webUrl };
 }
+/** Validates the `author` object of a GitHub commit response. Anything else is not a usable login. */
+export function authorLogin(body: any): { login: string; avatarUrl?: string } | null {
+  const author = body?.author, login = author?.login, avatar = author?.avatar_url;
+  if (typeof login !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,98}[A-Za-z0-9])?(?:\[bot\])?$/.test(login)) return null;
+  return { login, ...(typeof avatar === "string" && avatar.length <= 512 && avatar.startsWith("https://") ? { avatarUrl: avatar } : {}) };
+}
 export class ProviderAdapters {
   constructor(private request: ProviderRequest = providerRequest, private cli: CliRequest = cliRequest) {}
   private async get(c: ConnectionInput, secret: ProviderSecret | null, path: string): Promise<ProviderResponse> {
     if (c.authentication === "github-cli") return { body: await this.cli(c.host, path), headers: new Headers() };
     return this.request(apiBase(c) + "/" + path, authHeaders(c, secret));
+  }
+  /** GitHub only: the account that authored a commit (`GET /repos/{o}/{r}/commits/{sha}`), or null when the author has no GitHub account. */
+  async commitAuthor(c: ConnectionInput, secret: ProviderSecret | null, repository: string, sha: string): Promise<{ login: string; avatarUrl?: string } | null> {
+    if (c.provider !== "github" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return null;
+    const { body } = await this.get(c, secret, `repos/${segment(c.namespace)}/${segment(repositoryKey(repository))}/commits/${sha}`);
+    return authorLogin(body);
   }
   async repositories(c: ConnectionInput, secret: ProviderSecret | null, cursor?: string | null): Promise<RepositoryPage> {
     if (c.provider === "bitbucket") {

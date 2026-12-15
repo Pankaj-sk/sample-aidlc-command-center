@@ -42,6 +42,7 @@
 // gone, replaced by onClick.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Badge, CardTitle } from "../chrome/Primitives";
+import { ActorChip, GithubLink, type ActorInfo, type RecordLinks } from "../chrome/Attribution";
 import type { ModalRequest } from "../chrome/Modal";
 import { date, num, wordsOrBlank } from "../format";
 import type { AttentionOpen } from "./AttentionView";
@@ -100,6 +101,7 @@ export interface DeliveryQuestion {
   id: string; key: string; title: string; context: string; options: DeliveryOption[];
   answer: string | null; owner: string | null; stage: string | null; unit: string | null;
   since: string | null; path: string; line: number; status: "answered" | "open" | "closed";
+  actor?: ActorInfo; links?: RecordLinks;
 }
 
 export interface DeliveryFinding {
@@ -115,10 +117,11 @@ export interface DeliveryReview {
 
 export interface DeliveryMilestone {
   id: string; kind: string; title: string; at: string | null; unit: string | null; evidence: string[];
+  actor?: ActorInfo; links?: RecordLinks;
 }
 
 /** A committed file this view can open, from the intent's evidence. */
-export interface DeliveryFile { id: string; path: string; commit: string }
+export interface DeliveryFile { id: string; path: string; commit: string; links?: RecordLinks }
 
 export interface DeliveryChanges {
   kind: "first" | "updated" | "new_workflow";
@@ -127,6 +130,7 @@ export interface DeliveryChanges {
   events: DeliveryMilestone[];
   questionsAnswered: number; questionsOpened: number;
   unitsAdded: number | null; planAdded: boolean;
+  links?: RecordLinks;
 }
 
 export interface DeliveryDetail {
@@ -360,7 +364,7 @@ function DeliveryUnits({ intent, detail, onOpenEvidence, onOpenFile }: {
 /** One milestone. Was the row() helper inside renderChanges(). */
 function MilestoneRow({ event, onOpenEvidence }: { event: DeliveryMilestone; onOpenEvidence: DeliveryOpenEvidence }) {
   return (
-    <li><span className={`delivery-milestone-dot ${event.kind}`}></span><div><strong>{event.title}</strong><small>{date(event.at)}{event.unit ? " · " + event.unit : ""}</small></div><EvidenceButton ids={event.evidence} onOpenEvidence={onOpenEvidence} /></li>
+    <li><span className={`delivery-milestone-dot ${event.kind}`}></span><div><strong>{event.title}</strong><small>{date(event.at)}{event.unit ? " · " + event.unit : ""}</small>{event.actor ? <span className="record-by"><ActorChip actor={event.actor} /></span> : null}</div><EvidenceButton ids={event.evidence} onOpenEvidence={onOpenEvidence} /><GithubLink href={event.links?.line} what={event.title} /></li>
   );
 }
 
@@ -397,7 +401,7 @@ function DeliveryChangesPanel({ intent, detail, onOpenEvidence }: {
           </details>
         ) : null}
         {!first && changes?.from
-          ? <p className="delivery-checkpoint-range">Compared <code>{changes.from.commit.slice(0, 8)}</code> → <code>{changes.commit.slice(0, 8)}</code></p>
+          ? <p className="delivery-checkpoint-range">Compared <code>{changes.from.commit.slice(0, 8)}</code> → <code>{changes.commit.slice(0, 8)}</code> <GithubLink href={changes.links?.compare} what="comparison of these checkpoints" /></p>
           : null}
       </div>
     </DeliveryPanel>
@@ -427,8 +431,11 @@ function QuestionCard({ intent, detail, question, answered = false, onOpenAttent
       ) : null}
       {answered ? <p className="delivery-answer"><strong>Recorded answer</strong>{question.answer}</p> : null}
       <div className="delivery-question-meta"><span>{wordsOrBlank(question.stage)}{question.unit ? " · " + question.unit : ""}</span>
-        <span>Owner: <strong>{question.owner || "Not recorded"}</strong></span>{since ? <span>{answered ? "Asked " + date(question.since) : `Waiting ${since} · asked ${date(question.since)}`}</span> : null}</div>
+        <span>Owner: <strong>{question.owner || "Not recorded"}</strong></span>{since ? <span>{answered ? "Asked " + date(question.since) : `Waiting ${since} · asked ${date(question.since)}`}</span> : null}
+        {question.actor ? <span>{answered ? "Recorded by" : "Last updated by"} <ActorChip actor={question.actor} /></span> : null}</div>
       <div className="delivery-item-actions"><SourceButton detail={detail} path={question.path} label="Read questions file" line={question.line} onOpenFile={onOpenFile} />
+        <GithubLink href={question.links?.line} what={`${question.key} audit record`} />
+        <GithubLink href={question.links?.file} what={`${question.key} questions file`} />
         {item ? (
           <button className="delivery-text-button" data-attention-intent={intent.intentId}
             data-attention-item={item.id} data-attention-workflow={intent.workflowId}

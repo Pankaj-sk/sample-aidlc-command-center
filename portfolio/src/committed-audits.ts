@@ -12,8 +12,9 @@ import { readCommittedDelivery, type CommittedDelivery } from "./committed-deliv
 import { checkpointChanges, type DeliveryChanges } from "./delivery.ts";
 import { derive } from "./derive.ts";
 import { readCommittedLearnings, type CommittedLearnings } from "./committed-learnings.ts";
+import { attributeAudit, type AuditAttribution } from "./attribution.ts";
 
-export const AUDIT_READER_VERSION = "committed-audit/9";
+export const AUDIT_READER_VERSION = "committed-audit/10";
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const MAX_AUDIT_BYTES = 64 * 1024 * 1024;
 export interface AuditRepository { id: string; projectId: string; name: string }
@@ -25,6 +26,8 @@ export interface CommittedAudit {
   files: AuditFile[]; snapshot: Snapshot; retained: boolean;
   space?: SpaceContext | null; nativeIntentId?: string | null; registry?: SpaceIntent | null;
   delivery?: CommittedDelivery; changes?: DeliveryChanges;
+  // Who added each audit row, from git blame at `head`. Absent for audits read before reader version 10.
+  attribution?: AuditAttribution;
 }
 export interface AuditIssue { directory: string; code: string; message: string }
 export interface RepositoryAudit {
@@ -126,19 +129,27 @@ export async function readCommittedAudits(cache: string, repository: AuditReposi
       }
       if (!snapshot.events.length) fail("no_audit_events", "No complete native AIDLC audit records were found. Check the audit format and commit complete records.");
       snapshot.coverage.events = snapshot.files.every(f => f.complete) ? "available" : "partial";
+      // Blame runs while the delivery documents are read. Identical audit blobs have identical line history,
+      // so an audit whose files are unchanged keeps its earlier attribution (and the logins already resolved).
+      const prior = previous?.sources.find(s => s.id === id);
+      const unchanged = !!prior?.attribution && prior.files.length === files.length &&
+        files.every(file => prior.files.some(old => old.id === file.id && old.oid === file.oid));
+      const attributing = unchanged ? Promise.resolve(prior!.attribution!) : attributeAudit(cache, head, files, snapshot.events, signal);
+      attributing.catch(() => {}); // surfaced where it is awaited below
       const delivery = await readCommittedDelivery(cache, head, group.directory, context?.workspace.directory ?? ".",
         tree, snapshot.events, signal);
       if (delivery.unitPlan) snapshot.plans.push(delivery.unitPlan.plan);
       if (snapshot.plans.length) snapshot.coverage.plans = "available";
       sealSnapshot(snapshot);
+      const digest = hash(JSON.stringify({ files: snapshot.files, publication: published, registry: entry, space: context,
+        delivery: { documents: delivery.documents, publication: delivery.publication } }));
+      const attribution = await attributing;
       const source: CommittedAudit = {
         id, directory: group.directory, workspace, slug: group.slug, space: context,
         nativeIntentId: entry?.nativeId ?? null, registry: entry?.registered ? entry : null,
-        head, digest: hash(JSON.stringify({ files: snapshot.files, publication: published, registry: entry, space: context,
-          delivery: { documents: delivery.documents, publication: delivery.publication } })),
-        publication: published, files, snapshot, retained: false, delivery
+        head, digest, publication: published, files, snapshot, retained: false, delivery, attribution
       };
-      source.changes = checkpointChanges(source, derive(snapshot).at(-1)!, previous?.sources.find(prior => prior.id === id));
+      source.changes = checkpointChanges(source, derive(snapshot).at(-1)!, prior);
       result.sources.push(source);
     } catch (error) {
       if (signal?.aborted) throw error;

@@ -17,6 +17,7 @@
 import { useEffect } from "react";
 import { api } from "../api";
 import { Badge, Card, IntentLink, PageHeading, ShortSha, StateBadge, Table } from "../chrome/Primitives";
+import { ActorChip, GithubLink, type ActorInfo, type RecordLinks } from "../chrome/Attribution";
 import { date, num, stateLabel, words } from "../format";
 import { href } from "../router";
 import { AttentionCards, type AttentionEvidence, type AttentionIntent, type AttentionItem } from "./AttentionView";
@@ -30,7 +31,7 @@ import { UsageView, type UsageEvidenceEvent, type UsageIntentDetail } from "./Us
 import { WorkspaceLink, intentWorkspace, type WorkspaceScoped } from "./WorkspacesView";
 
 /** One recorded audit event, carrying what both the attention and usage panels read. */
-export type CheckpointEvent = AttentionEvidence & UsageEvidenceEvent;
+export type CheckpointEvent = AttentionEvidence & UsageEvidenceEvent & { actor?: ActorInfo; links?: RecordLinks };
 
 /** GET /api/leadership/intents/:id, as intentView() read it. */
 export interface IntentCheckpointDetail extends DeliveryIntentDetail, AttentionIntent, UsageIntentDetail, WorkspaceScoped {
@@ -44,7 +45,9 @@ export interface IntentCheckpointDetail extends DeliveryIntentDetail, AttentionI
   retained?: boolean;
   sourceUnavailable?: boolean;
   demo?: boolean;
-  publication: { at: string | null; sha?: string; subject?: string };
+  publication: { at: string | null; sha?: string; subject?: string; links?: RecordLinks };
+  /** The repository, its tracked branch and the snapshot commit on the repository host. Absent for a local directory. */
+  links?: RecordLinks;
   eventCount: number;
   repositoriesInScope?: string[];
   space?: (SpaceRef & { directory: string }) | null;
@@ -60,7 +63,7 @@ export interface IntentCheckpointDetail extends DeliveryIntentDetail, AttentionI
   lastSynced: string | null;
   run: { coverage: Record<string, string>; findings: Array<{ message: string }> };
   qualityCount?: number;
-  files: Array<{ path: string }>;
+  files: Array<{ path: string; links?: RecordLinks }>;
   head?: string;
   nativeIntentId?: string;
   registryPath?: string;
@@ -101,7 +104,8 @@ function useEvidenceDialog(intent: IntentCheckpointDetail) {
       description: `Recorded ${date(e.at)}`,
       body: (
         <>
-          <div className="evidence-provenance"><p><strong>Committed audit</strong></p><code>{`${e.path}:${num(e.ref.line)}`}</code><p>Snapshot <ShortSha sha={e.commit ?? ""} /></p></div>
+          <div className="evidence-provenance"><p><strong>Committed audit</strong></p><code>{`${e.path}:${num(e.ref.line)}`}</code><p>Snapshot <ShortSha sha={e.commit ?? ""} /></p>
+            {e.actor ? <p className="record-by">Added by <ActorChip actor={e.actor} /> in <ShortSha sha={e.actor.commit} /> <GithubLink href={e.links?.commit} what="commit that added this record" /></p> : null}</div>
           <dl className="evidence-fields">{fields.length ? fields.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>) : <p>No additional reportable fields.</p>}</dl>
           <p className="help">These structured fields come from the audit record. Narrative prompts and responses stay in the source repository.</p>
         </>
@@ -127,9 +131,10 @@ export function IntentCheckpoint({ intent: i }: { intent: IntentCheckpointDetail
   return (
     <>
       <BackLink params={params} />
-      <PageHeading title={i.title} description={`${i.repositoryName} · ${i.branch}`} actions={<StateBadge state={i.status} />} eyebrow="INTENT CHECKPOINT" />
+      <PageHeading title={i.title} eyebrow="INTENT CHECKPOINT" actions={<StateBadge state={i.status} />}
+        description={<>{i.repositoryName}<GithubLink href={i.links?.repository} what={`${i.repositoryName} repository`} /> · {i.branch}<GithubLink href={i.links?.branch} what={`${i.branch} branch`} /></>} />
       {warning ? <div className="info-strip warning"><div>{warning}</div></div> : null}
-      <div className="checkpoint-strip"><span>Audit committed <strong>{date(i.publication.at)}</strong></span><ShortSha sha={i.publication.sha ?? ""} />{i.demo ? <Badge color="blue">Demo audit</Badge> : null}<span>{num(i.eventCount)} audit events</span></div>
+      <div className="checkpoint-strip"><span>Audit committed <strong>{date(i.publication.at)}</strong></span><ShortSha sha={i.publication.sha ?? ""} /><GithubLink href={i.publication.links?.commit} what="audit commit" />{i.demo ? <Badge color="blue">Demo audit</Badge> : null}<span>{num(i.eventCount)} audit events</span></div>
       <div className="intent-space-context"><span>Workspace</span><WorkspaceLink workspace={workspace} qualified /><div className="context-repositories"><span>Repositories in scope</span>{i.repositoriesInScope?.length ? i.repositoriesInScope.map((r, index) => <span className="space-repo" key={index}>{r}</span>) : <span>Not listed in registry</span>}</div></div>
       {i.space ? <details className="space-native-context"><summary>Workflow context</summary><p>Native space: <SpaceLink space={i.space} /> · {i.space.directory}</p></details> : null}
       <div className="intent-group-memberships"><span>Initiatives</span>
@@ -162,9 +167,9 @@ export function IntentCheckpoint({ intent: i }: { intent: IntentCheckpointDetail
             {i.sessions.length ? <SessionsTable rows={i.sessions} onOpenEvidence={showEvidence} /> : <div className="card-body"><p className="help">No session boundaries are recorded in this audit.</p></div>}
           </Card>
           <details className="card evidence-details"><summary>Audit evidence <span className="count">{num(i.eventCount)}</span><span>Inspect recorded events</span></summary>
-            <Table headers={["Event", "Stage / unit", "Recorded at", ""]}>
+            <Table headers={["Event", "Stage / unit", "Recorded at", "Added by", ""]}>
               {[...i.evidence].reverse().slice(0, 100).map(e => (
-                <tr key={e.id}><td><strong>{words(e.type)}</strong></td><td>{e.stage || "—"}<span className="row-meta">{e.unit || ""}</span></td><td>{date(e.at)}</td><td><EvidenceButton ids={[e.id]} text="Inspect" onOpen={showEvidence} /></td></tr>
+                <tr key={e.id}><td><strong>{words(e.type)}</strong></td><td>{e.stage || "—"}<span className="row-meta">{e.unit || ""}</span></td><td>{date(e.at)}</td><td>{e.actor ? <ActorChip actor={e.actor} /> : "—"}</td><td><EvidenceButton ids={[e.id]} text="Inspect" onOpen={showEvidence} /><GithubLink href={e.links?.line} what={`${words(e.type)} record`} /></td></tr>
               ))}
             </Table>
             {i.eventCount > 100 ? <p className="metric-note">Latest 100 events shown. Refer to the committed audit files for the full history.</p> : null}
@@ -201,8 +206,8 @@ export function IntentCheckpoint({ intent: i }: { intent: IntentCheckpointDetail
           <Card title="Committed source" description={`${num(i.files.length)} audit file${i.files.length === 1 ? "" : "s"}`}>
             <div className="card-body file-list">
               <p className="help">Audit repository: {i.repositoryName}</p>
-              {i.files.map((f, index) => <code key={index}>{f.path}</code>)}
-              <p className="help section-space">Snapshot read at <ShortSha sha={i.head ?? ""} />.</p>
+              {i.files.map((f, index) => <span key={index}><code>{f.path}</code><GithubLink href={f.links?.file} what={f.path} /></span>)}
+              <p className="help section-space">Snapshot read at <ShortSha sha={i.head ?? ""} /><GithubLink href={i.links?.commit} what="snapshot commit" />.</p>
               {i.nativeIntentId ? <><p className="help section-space">Native intent ID</p><code>{i.nativeIntentId}</code></> : null}
               {i.registryPath ? <><p className="help section-space">Scope from committed registry</p><code>{i.registryPath}</code></> : null}
               <p className="help section-space">Declared scope can span several code repositories. The audit is published here.</p>

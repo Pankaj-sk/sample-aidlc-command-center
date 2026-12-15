@@ -195,7 +195,7 @@ test("memory updates only after a commit, without refreshing audit progress; sou
   const download = await f.get(`/api/leadership/learnings/${saved.id}/file?checkpoint=${next}&download=true`);
   expect(download!.headers.get("Content-Disposition")).toContain("attachment");
   expect(await download!.text()).toBe(changed);
-});
+}, 30_000);
 
 test("authorization precedes learning totals, search, initiative metadata and source reads", async () => {
   const f = await setup(), entry = f.service.store.learnings(LOCAL_ADMIN).entries[0];

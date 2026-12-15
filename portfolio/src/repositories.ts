@@ -10,7 +10,11 @@ import { InitiativeStore } from "./initiatives.ts";
 import { derive } from "./derive.ts";
 import { canRead, type Principal } from "./store.ts";
 import type { ProviderRepositoryRef } from "./provider-adapters.ts";
-import { providerEvidenceUrl, providerGitAccess } from "./provider-git.ts";
+import { linkTarget, providerBranchUrl, providerEvidenceUrl, providerGitAccess, providerRepositoryUrl } from "./provider-git.ts";
+import { ProviderAdapters } from "./provider-adapters.ts";
+import { credentialsFor } from "./provider-auth.ts";
+import { resolveLogins, type LoginCache, type LoginLookup } from "./attribution.ts";
+import { recordLinks, type RecordLinks } from "./record-links.ts";
 import { attentionFiles } from "./attention-files.ts";
 import { deliveryProgress, deliveryMilestones } from "./delivery.ts";
 import { sourceSpace, sourceWorkspace, type IntentIdentity } from "./committed-spaces.ts";
@@ -37,6 +41,12 @@ const initialStatus = (): RepositoryStatus => ({ state: "pending", head: null, l
   totalCommits: 0, analyzedCommits: 0, truncated: false, shallow: false, historyRewritten: false, historyRewrittenAt: null,
   newCommits: 0, processed: 0, toProcess: 0, auditsRead: 0, auditFiles: 0 });
 
+/** The repository and tracked-branch pages on the provider, for the repository header. */
+function repositoryLinks(repository: Repository) {
+  const target = linkTarget(repository);
+  return target ? { repository: providerRepositoryUrl(target), branch: providerBranchUrl(target, repository.branch) } : null;
+}
+
 export class RepositoryStore {
   db: Database;
   readonly groups: InitiativeStore;
@@ -59,6 +69,9 @@ export class RepositoryStore {
         repository_id TEXT NOT NULL REFERENCES repositories(id), workspace_id TEXT NOT NULL,
         native_id TEXT NOT NULL, intent_id TEXT NOT NULL,
         PRIMARY KEY(repository_id,workspace_id,native_id));
+      CREATE TABLE IF NOT EXISTS repository_actor_logins (
+        repository_id TEXT NOT NULL REFERENCES repositories(id), email TEXT NOT NULL,
+        login TEXT NOT NULL, avatar_url TEXT NOT NULL, PRIMARY KEY(repository_id,email));
     `);
     this.groups = new InitiativeStore(this.db, () => this.all());
   }
@@ -126,6 +139,17 @@ export class RepositoryStore {
       this.db.query("UPDATE progress_metadata SET value=? WHERE key='published_at'").run(now());
     })();
   }
+  /** GitHub logins already resolved for commit-author emails, so each email costs one provider request per repository. */
+  loginCache(repositoryId: string): LoginCache {
+    return {
+      get: email => {
+        const row = this.db.query("SELECT login,avatar_url FROM repository_actor_logins WHERE repository_id=? AND email=?")
+          .get(repositoryId, email) as { login: string; avatar_url: string } | null;
+        return row ? { login: row.login, ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}) } : undefined;
+      },
+      set: (email, value) => { this.db.query("INSERT OR REPLACE INTO repository_actor_logins VALUES (?,?,?,?)").run(repositoryId, email, value.login, value.avatarUrl); }
+    };
+  }
   publication() {
     return { id: Number((this.db.query("SELECT value FROM progress_metadata WHERE key='publication'").get() as any).value),
       at: (this.db.query("SELECT value FROM progress_metadata WHERE key='published_at'").get() as any).value || null };
@@ -139,7 +163,7 @@ export class RepositoryStore {
     const { repository: r, status, audit } = record;
     return { id: r.id, projectId: r.projectId, name: r.name, kind: r.kind, branch: r.branch, enabled: r.enabled,
       historyLimit: r.historyLimit, intervalSeconds: r.intervalSeconds, demo: r.demo, createdAt: r.createdAt, status,
-      github: r.github ?? null, provider: r.provider ?? null,
+      github: r.github ?? null, provider: r.provider ?? null, links: repositoryLinks(r),
       intentCount: audit?.sources.length ?? 0, initiativeCount: audit?.sources.length ?? 0,
       auditIssues: audit?.issues ?? [], readerVersion: audit?.version ?? null,
       spaceCount: spaceSummaries([record]).length, spaceIssues: audit?.spaceIssues ?? [],
@@ -205,23 +229,46 @@ export class RepositoryStore {
         const { github, provider } = record.repository;
         const summary = intentSummary(record, source, run);
         const delivery = deliveryProgress(source, run);
+        // Who did what and where it lives on the provider. Reached only for repositories this principal may read.
+        const links = recordLinks(record.repository, source, principal, run.events);
+        const withEvents = <T extends { evidence: string[] }>(row: T, extra: RecordLinks = {}) => {
+          const found = links.forEvents(row.evidence), merged = { ...found.links, ...extra };
+          return { ...row, ...(found.actor ? { actor: found.actor } : {}),
+            ...(Object.values(merged).some(Boolean) ? { links: merged } : {}) };
+        };
+        const withFile = <T extends { path: string; line?: number }>(row: T) => {
+          const file = links.file(row.path, row.line);
+          return file ? { ...row, links: { file } } : row;
+        };
+        const changes = summary.changes;
         return { ...summary,
+          publication: { ...summary.publication, ...(links.commit(summary.publication.sha) ? { links: { commit: links.commit(summary.publication.sha) } } : {}) },
+          changes: changes ? { ...changes, events: changes.events.map(event => withEvents(event)),
+            links: { commit: links.commit(changes.commit), compare: changes.from ? links.compare(changes.from.commit, changes.commit) : undefined } } : changes,
+          links: { ...links.header, commit: links.commit(source.head) },
           attention: summary.attention.map(item => ({ ...item, files: attentionFiles(record.repository.id, source, item, run.events)
-            .map(({ candidates: _candidates, ...file }) => file) })),
-          repository: this.summary(record, principal), run,
-          deliveryDetail: { ...delivery, milestones: deliveryMilestones(run).slice(-100),
+            .map(({ candidates: _candidates, ...file }) => withFile(file)) })),
+          repository: this.summary(record, principal),
+          run: { ...run, stages: run.stages.map(stage => withEvents(stage)), gates: run.gates.map(gate => withEvents(gate)),
+            artifacts: run.artifacts.map(artifact => withEvents(artifact, { file: links.artifact(artifact.path) })) },
+          deliveryDetail: { ...delivery, milestones: deliveryMilestones(run).slice(-100).map(event => withEvents(event)),
+            questions: delivery.questions.map(question => withEvents(question, { file: links.file(question.path, question.line) })),
+            openQuestions: delivery.openQuestions.map(question => withEvents(question, { file: links.file(question.path, question.line) })),
             files: attentionFiles(record.repository.id, source, {
               evidence: run.events.map(event => event.id), sourceFiles: delivery.documents
-            }, run.events).map(({ candidates: _candidates, ...file }) => file) },
+            }, run.events).map(({ candidates: _candidates, ...file }) => withFile(file)) },
           initiatives: this.groups.list(principal).initiatives.filter(g => g.intentIds.includes(source.id))
             .map(g => ({ id: g.id, name: g.name })),
-          files: source.files, sessions: sessionRows(run, source),
+          files: source.files.map(file => withFile(file)), sessions: sessionRows(run, source),
           history: runs.filter(r => r.id !== run.id).map(r => intentSummary(record, source, r)),
           evidence: run.events.map(event => {
             const path = source.files.find(f => f.id === event.ref.shard)!.path;
+            const found = links.forEvents([event.id]);
             return { ...event, path, commit: source.head,
               url: provider ? providerEvidenceUrl(provider, source.head, path, event.ref.line) :
-                github ? `https://github.com/${encodeURIComponent(github.organization)}/${encodeURIComponent(github.name)}/blob/${source.head}/${path.split("/").map(encodeURIComponent).join("/")}#L${event.ref.line}` : null };
+                github ? `https://github.com/${encodeURIComponent(github.organization)}/${encodeURIComponent(github.name)}/blob/${source.head}/${path.split("/").map(encodeURIComponent).join("/")}#L${event.ref.line}` : null,
+              ...(found.actor ? { actor: found.actor } : {}),
+              ...(found.links ? { links: { ...found.links, commit: links.commit(source.attribution?.events[event.id]) } } : {}) };
           }) };
       }
     }
@@ -327,7 +374,18 @@ export class RepositoryService {
   private stopped = false;
   private active = 0;
   private waiters: Array<() => void> = [];
-  constructor(data: string) { this.store = new RepositoryStore(data); }
+  constructor(data: string, private adapters: ProviderAdapters = new ProviderAdapters()) { this.store = new RepositoryStore(data); }
+  // Read-only: asks GitHub who authored a commit, with the repository's own connection. Null when the
+  // repository has no GitHub connection; a refusal surfaces as an error that the caller treats as "no login".
+  private loginLookup(repository: Repository): LoginLookup | null {
+    const ref = repository.provider;
+    if (!ref || ref.provider !== "github") return null;
+    return async sha => {
+      const credentials = credentialsFor(this.store.data), connection = credentials.vault.get(ref.connectionId);
+      if (connection.provider !== ref.provider || connection.host !== ref.host || connection.namespace.toLowerCase() !== ref.namespace.toLowerCase()) return null;
+      return this.adapters.commitAuthor(connection, await credentials.resolve(connection.id, { repository: ref.key }), ref.key, sha);
+    };
+  }
   async register(input: any, principal: Principal, provider?: ProviderRepositoryRef): Promise<RepositoryRecord> {
     if (principal.role !== "admin") fail("forbidden", "Administrator access is required to connect repositories.", 403);
     const source = normalizeLocation(input?.location);
@@ -388,6 +446,9 @@ export class RepositoryService {
       }
       const audit = await readCommittedAudits(history.cache, record.repository, history.head, record.audit, controller.signal,
         this.store.intentIdentities(id));
+      if (this.stopped) throw new Error("Repository service stopped.");
+      const lookup = this.loginLookup(record.repository);
+      if (lookup) await resolveLogins(audit.sources.map(s => s.attribution), lookup, this.store.loginCache(id), controller.signal);
       if (this.stopped) throw new Error("Repository service stopped.");
       this.store.publish(id, audit, {
         head: history.head, totalCommits: history.total, analyzedCommits: 0,

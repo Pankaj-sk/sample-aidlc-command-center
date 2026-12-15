@@ -79,7 +79,7 @@ export function startServer(options: ServerOptions) {
   const milestones = new Map<string, string>();
   const securityHeaders: Record<string, string> = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
   };
   const users = (): User[] => {
     if (!options.authFile) return [];
@@ -88,7 +88,7 @@ export function startServer(options: ServerOptions) {
     return auth.users;
   };
   users();
-  const repositories = new RepositoryService(data);
+  const repositories = new RepositoryService(data, options.providerAdapters);
   const github = new GitHubOrganizations();
   const providers = new ProviderConnections(data, options.providerAdapters, options.providerAuthTransport);
   const tokenUser = (token: string) => {

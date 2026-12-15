@@ -65,18 +65,44 @@ Goal: show AI-DLC work that is still on a branch or in an open pull request.
 
 ## 3. Who did what
 
+Status: built.
+
 Goal: attribute AI-DLC activity to people.
 
 - For each audit file, `git blame --line-porcelain` at the synced commit maps every audit row to the commit that added it, and so to its author name, email, and time.
 - GitHub login resolution: noreply emails (`<id>+<login>@users.noreply.github.com`) resolve locally. Others resolve through `GET /repos/{o}/{r}/commits/{sha}` (`author.login`), cached by email.
 - Exposed on stage, gate approval, and decision rows. Never used for access decisions.
 
+How it works:
+
+- `src/attribution.ts` runs blame through the `git-reader.ts` runner (same timeout, buffer limit, and abort signal) and stores `attribution` on each committed audit: `commits` (sha to author name, email, time, login, avatar) and `events` (audit event id to sha). The reader version is `committed-audit/10`, so repositories collected earlier re-read on the next sync. An audit whose content is unchanged keeps its earlier attribution.
+- Login resolution runs after the audit is read, in `RepositoryService.runOne`. Only repositories saved through a GitHub connection call `GET /repos/{o}/{r}/commits/{sha}` (`ProviderAdapters.commitAuthor`, through the injectable `ProviderRequest`). It asks once per distinct email, at most 50 per sync, and caches positive answers by repository and email in the `repository_actor_logins` table. A 403, 404, rate limit, or unreachable host ends the lookups for that sync and leaves name and email only. It records no error.
+- API: `actor` is `{ name, login?, avatarUrl?, commit, time }`, plus `email` for administrators only. It appears on `evidence[]`, `run.stages[]`, `run.gates[]`, `run.artifacts[]`, `deliveryDetail.milestones[]`, `deliveryDetail.questions[]` and `deliveryDetail.openQuestions[]`, and on `changes.events[]`. A stage, gate, artifact, or question takes the actor of its latest attributed audit event.
+- Attribution is only reachable through the intent endpoint, which already filters by `canRead(principal, projectId)`. No access decision reads it.
+
+Deviations:
+
+- A local noreply address also yields an avatar (`https://avatars.githubusercontent.com/u/<id>?v=4`) when the address carries the numeric id.
+- The page's Content-Security-Policy now allows `img-src https://avatars.githubusercontent.com`. Avatars from other hosts (GitHub Enterprise) are blocked by the policy, and the UI falls back to initials.
+- Repositories that use the `gh` CLI connection (no stored credential) or the legacy `github` field do not get REST login resolution. They still get name, email (admin), and noreply logins.
+
 ## 4. Links into GitHub
+
+Status: built.
 
 Goal: every record links to its source.
 
 - Extend `providerEvidenceUrl` with commit, compare, tree, pull request, and issue URL builders.
 - Link: each stage and decision to the audit line (existing blob link), each artifact to its file, each checkpoint to its commit, each PR view to the PR, and the repository header to the repository and branch.
+
+How it works:
+
+- `provider-git.ts` adds `linkTarget`, `providerRepositoryUrl`, `providerBranchUrl`, `providerCommitUrl`, `providerCompareUrl`, `providerTreeUrl`, `providerFileUrl` (optional line), `providerPullRequestUrl`, and `providerIssueUrl`. They build from the repository's `webUrl`, so a GitHub Enterprise host works. GitLab, Bitbucket, and Azure DevOps have equivalents; Azure DevOps has no issue URL and returns `undefined`.
+- API `links` (members are omitted when unknown, and the whole object is omitted for a local directory with no provider): `{ line }` on evidence, stages, gates, milestones and questions; `{ file }` on audit files, delivery files, questions, and artifacts; `{ commit }` on the intent (snapshot), `publication`, and `changes`, plus `{ compare }` on `changes`; `{ repository, branch }` on the intent and on every repository summary.
+- An artifact links to its file only when its recorded path resolves to exactly one committed file at the checkpoint.
+- UI: actor chip (avatar, or initials, with login or name) on the audit evidence table, evidence dialog, milestone rows, and question cards. An "Open on GitHub" icon link (new tab, `rel="noopener noreferrer"`, accessible label) on each linked item, the intent header, and the checkpoint strip. The label reads "Open on GitHub" for every provider.
+
+Deviation: pull request and issue builders exist and are tested, but no record uses them yet. PR views (section 2) and issues (section 7) are not built.
 
 ## 5. CI status
 

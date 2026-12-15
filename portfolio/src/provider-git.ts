@@ -41,7 +41,68 @@ export function gitAuthorization(provider: ProviderId, authentication: Authentic
     provider === "bitbucket" ? authentication === "oauth" ? "x-token-auth" : "x-bitbucket-api-token-auth" : "";
   return "Authorization: Basic " + Buffer.from(username + ":" + token).toString("base64");
 }
-export function providerEvidenceUrl(ref: ProviderRepositoryRef, commit: string, path: string, line: number) {
+// Links into the provider's web UI. They are built from the repository's validated web address, so a
+// GitHub Enterprise host works like github.com. A provider without an equivalent returns undefined.
+export type LinkTarget = Pick<ProviderRepositoryRef, "provider" | "webUrl">;
+const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+/** The provider a repository's links point at: its saved connection, or a legacy github.com reference. */
+export function linkTarget(repository: { provider?: ProviderRepositoryRef; github?: { organization: string; name: string } }): LinkTarget | null {
+  if (repository.provider) return { provider: repository.provider.provider, webUrl: repository.provider.webUrl };
+  if (repository.github) return { provider: "github", webUrl: `https://github.com/${encodeURIComponent(repository.github.organization)}/${encodeURIComponent(repository.github.name)}` };
+  return null;
+}
+export const providerRepositoryUrl = (ref: LinkTarget): string => ref.webUrl;
+export function providerBranchUrl(ref: LinkTarget, branch: string): string | undefined {
+  const name = encodePath(branch);
+  if (ref.provider === "github") return `${ref.webUrl}/tree/${name}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/tree/${name}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/branch/${name}`;
+  return `${ref.webUrl}?${new URLSearchParams({ version: "GB" + branch })}`;
+}
+export function providerCommitUrl(ref: LinkTarget, commit: string): string | undefined {
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/commit/${commit}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/commits/${commit}`;
+  return `${ref.webUrl}/commit/${commit}`;
+}
+export function providerCompareUrl(ref: LinkTarget, base: string, head: string): string | undefined {
+  if (ref.provider === "github") return `${ref.webUrl}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/branches/compare/${encodeURIComponent(head)}%0D${encodeURIComponent(base)}`;
+  return `${ref.webUrl}/branchCompare?${new URLSearchParams({ baseVersion: "GC" + base, targetVersion: "GC" + head })}`;
+}
+/** A directory (or file) at a commit, without a line. */
+export function providerTreeUrl(ref: LinkTarget, commit: string, path = ""): string | undefined {
+  const file = encodePath(path);
+  if (ref.provider === "github") return `${ref.webUrl}/tree/${commit}${file ? "/" + file : ""}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/tree/${commit}${file ? "/" + file : ""}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/src/${commit}${file ? "/" + file : ""}`;
+  return `${ref.webUrl}?${new URLSearchParams({ path: "/" + path, version: "GC" + commit })}`;
+}
+/** A file at a commit; the line anchor is optional. */
+export function providerFileUrl(ref: LinkTarget, commit: string, path: string, line?: number): string | undefined {
+  if (line) return providerEvidenceUrl(ref, commit, path, line);
+  const file = encodePath(path);
+  if (ref.provider === "github") return `${ref.webUrl}/blob/${commit}/${file}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/blob/${commit}/${file}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/src/${commit}/${file}`;
+  return `${ref.webUrl}?${new URLSearchParams({ path: "/" + path, version: "GC" + commit })}`;
+}
+const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
+export function providerPullRequestUrl(ref: LinkTarget, number: number): string | undefined {
+  if (!positive(number)) return undefined;
+  if (ref.provider === "github") return `${ref.webUrl}/pull/${number}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/merge_requests/${number}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/pull-requests/${number}`;
+  return `${ref.webUrl}/pullrequest/${number}`;
+}
+export function providerIssueUrl(ref: LinkTarget, number: number): string | undefined {
+  if (!positive(number)) return undefined;
+  if (ref.provider === "github") return `${ref.webUrl}/issues/${number}`;
+  if (ref.provider === "gitlab") return `${ref.webUrl}/-/issues/${number}`;
+  if (ref.provider === "bitbucket") return `${ref.webUrl}/issues/${number}`;
+  return undefined;
+}
+export function providerEvidenceUrl(ref: LinkTarget, commit: string, path: string, line: number) {
   const file = path.split("/").map(encodeURIComponent).join("/");
   if (ref.provider === "github") return `${ref.webUrl}/blob/${commit}/${file}#L${line}`;
   if (ref.provider === "gitlab") return `${ref.webUrl}/-/blob/${commit}/${file}#L${line}`;

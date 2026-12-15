@@ -1,0 +1,9 @@
+.actor-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: inherit; max-width: 100%; vertical-align: middle; }
+.actor-avatar { width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; object-fit: cover; }
+.actor-initials { display: inline-grid; place-items: center; background: #dbe7e1; color: #2f5646; font-size: 8px; font-weight: 650; }
+.actor-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.github-link { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 5px; color: #5f727a; vertical-align: middle; flex-shrink: 0; }
+.github-link:hover { background: #edf2f0; color: var(--teal); text-decoration: none; }
+.github-link:focus-visible { outline: 3px solid #70ad9a; outline-offset: 1px; }
+.record-by { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.heading-links { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }
