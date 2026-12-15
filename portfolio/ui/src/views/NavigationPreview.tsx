@@ -150,7 +150,7 @@ export interface NavigationPreviewState {
 
 /** The preview's own page navigation, which replaced the eight-link default. */
 const LINKS: Array<[string, string]> = [
-  ["portfolio", "Home"], ["learnings", "Learnings"], ["workspaces", "Workspaces"],
+  ["portfolio", "Home"], ["learnings", "Learnings"], ["coaching", "Coaching"], ["workspaces", "Workspaces"],
 ];
 /** The views the settings menu shows as active. */
 const SETTINGS_VIEWS = ["repositories", "connect", "guide"];

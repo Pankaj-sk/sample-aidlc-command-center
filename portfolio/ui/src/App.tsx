@@ -41,6 +41,8 @@ import { intentLayout, intentListHref, intentListState } from "./views/IntentVie
 import { LearningsOptionsView, LearningsView } from "./views/LearningsView";
 import { CoachingView } from "./views/CoachingView";
 import "./styles/coaching.css";
+import { GuideTour } from "./chrome/GuideTour";
+import "./styles/guide.css";
 import { LoginView } from "./views/LoginView";
 import { ConnectionPill, NavigationPreview, PreviewBreadcrumbs, PreviewPageNav, useNavigationPreview } from "./views/NavigationPreview";
 import { OverviewView } from "./views/OverviewView";
@@ -455,6 +457,7 @@ export function App() {
       >
         <NavigationPreview api={api} session={ready} state={preview} view={view} />
       </Header>
+      {ready && <GuideTour view={view} />}
       <div className="main">
         <TopBar
           view={view}
