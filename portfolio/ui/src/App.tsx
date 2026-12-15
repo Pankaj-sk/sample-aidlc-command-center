@@ -39,6 +39,8 @@ import { IntentCheckpointView } from "./views/IntentCheckpointView";
 import { IntentListView } from "./views/IntentListView";
 import { intentLayout, intentListHref, intentListState } from "./views/IntentViews";
 import { LearningsOptionsView, LearningsView } from "./views/LearningsView";
+import { CoachingView } from "./views/CoachingView";
+import "./styles/coaching.css";
 import { LoginView } from "./views/LoginView";
 import { ConnectionPill, NavigationPreview, PreviewBreadcrumbs, PreviewPageNav, useNavigationPreview } from "./views/NavigationPreview";
 import { OverviewView } from "./views/OverviewView";
@@ -96,7 +98,7 @@ export function canonicalHash(hash: string): string {
 const OWN_VIEWS = new Set(["portfolio", "intents", "attention", "sessions", "intent", "repositories", "guide"]);
 /** Views the refresh loop leaves alone, or only refreshes the header summary for. */
 const STABLE_VIEWS = ["connect", "github", "guide", "commit"];
-const SUMMARY_ONLY_VIEWS = ["timeline-options", "learning-options", "learnings"];
+const SUMMARY_ONLY_VIEWS = ["timeline-options", "learning-options", "learnings", "coaching"];
 
 type Connection = { text: string; dot: boolean };
 const CONNECTING: Connection = { text: "Connecting", dot: true };
@@ -145,6 +147,7 @@ function ViewContent({ app, initiativeProps, onLoaded }: { app: PortfolioApp; in
       return <><InitiativesListView {...initiativeProps} {...refresh} /><HeadingInsertions onLink={link} linkButton={false} /></>;
     case "initiative": return <InitiativeDetailView {...initiativeProps} {...refresh} />;
     case "learnings": return <LearningsView params={params} navigate={navigate} onOpenModal={openModal} onCloseModal={closeModal} />;
+    case "coaching": return <CoachingView />;
     case "learning-options": return <LearningsOptionsView params={params} navigate={navigate} onOpenModal={openModal} onCloseModal={closeModal} />;
     case "workspaces":
       return (

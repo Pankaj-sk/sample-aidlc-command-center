@@ -21,6 +21,7 @@ import { sourceSpace, sourceWorkspace, type IntentIdentity } from "./committed-s
 import { intentCatalogue, spaceInventory, spaceSummaries } from "./spaces.ts";
 import { workspaceInventory, workspaceSummaries } from "./workspaces.ts";
 import { learningRow, portfolioLearnings, type LearningFilters } from "./learnings.ts";
+import { COACHING_SIGNALS, coachingReport } from "./coaching.ts";
 import { fail, label, now, uid } from "./util.ts";
 
 export interface Repository {
@@ -219,6 +220,22 @@ export class RepositoryStore {
       initiativeGroups: this.groups.list(principal).initiatives.map(g => ({ id: g.id, name: g.name, intentIds: g.intentIds })),
       publication: this.publication(),
       repositories: visible.map(r => this.summary(r, principal)) };
+  }
+  // Interview coaching evidence for every intent this principal may read.
+  coaching(principal: Principal, filters: { repository?: string; q?: string } = {}) {
+    const q = filters.q?.trim().toLowerCase();
+    const intents = [];
+    for (const record of this.visible(principal)) {
+      if (filters.repository && record.repository.id !== filters.repository) continue;
+      for (const source of record.audit?.sources ?? []) {
+        const report = coachingReport(source.snapshot);
+        if (q && !`${report.intent.title} ${record.repository.name}`.toLowerCase().includes(q)) continue;
+        intents.push({ id: source.id, repository: { id: record.repository.id, name: record.repository.name }, ...report,
+          intent: { id: source.id, title: report.intent.title } });
+      }
+    }
+    intents.sort((a, b) => b.totalEvidence - a.totalEvidence);
+    return { signals: COACHING_SIGNALS, intents };
   }
   intent(id: string, principal: Principal, workflow?: string) {
     for (const record of this.visible(principal)) {

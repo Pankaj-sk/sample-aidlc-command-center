@@ -1,0 +1,26 @@
+.cc-coach { padding: 24px 28px; display: grid; gap: 20px; }
+.cc-coach h1 { margin: 0 0 6px; font-size: 1.4rem; }
+.cc-coach-head p { margin: 0 0 12px; max-width: 70ch; opacity: .85; }
+.cc-coach-pick { display: inline-grid; gap: 4px; font-size: .85rem; }
+.cc-coach-pick select { min-width: 320px; padding: 6px 8px; }
+.cc-coach-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cc-coach-summary > div { border: 1px solid var(--border, #334); border-radius: 8px; padding: 12px; display: grid; gap: 4px; }
+.cc-coach-summary span { font-size: .8rem; opacity: .75; }
+.cc-coach-story { border-left: 3px solid var(--accent, #5aa9ff); padding: 8px 14px; }
+.cc-coach-story h2 { font-size: 1rem; margin: 0 0 8px; }
+.cc-coach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.cc-coach-card { border: 1px solid var(--border, #334); border-radius: 10px; padding: 14px; display: grid; gap: 8px; align-content: start; }
+.cc-coach-card.is-gap { border-style: dashed; }
+.cc-coach-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cc-coach-card h3 { margin: 0; font-size: 1rem; }
+.cc-coach-count { font-weight: 700; min-width: 2ch; text-align: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border, #334); }
+.cc-coach-why, .cc-coach-gap { margin: 0; font-size: .85rem; opacity: .85; }
+.cc-coach-label { margin: 0; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.cc-coach-prompts { margin: 0; padding-left: 18px; font-size: .88rem; }
+.cc-coach-card button { justify-self: start; padding: 4px 10px; cursor: pointer; }
+.cc-coach-items { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: .85rem; }
+.cc-coach-items li { display: grid; gap: 2px; }
+.cc-coach-meta { opacity: .75; font-size: .78rem; }
+.cc-coach-items code { font-size: .75rem; opacity: .7; }
+.cc-coach-more { list-style: none; opacity: .7; }
+@media (max-width: 760px) { .cc-coach-summary { grid-template-columns: 1fr; } }

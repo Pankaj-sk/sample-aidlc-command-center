@@ -9,7 +9,7 @@ import { href } from "../router";
 import type { Session } from "../api";
 
 export const BREADCRUMBS: Record<string, string> = {
-  portfolio: "Portfolio home", learnings: "Learnings", "learning-options": "Learning layout options",
+  portfolio: "Portfolio home", learnings: "Learnings", coaching: "Interview coaching", "learning-options": "Learning layout options",
   intents: "Intents", workspaces: "Workspaces", workspace: "Workspace", space: "Native space",
   initiatives: "Initiatives", initiative: "Initiative", attention: "Needs attention",
   sessions: "Sessions", intent: "Intent checkpoint", repositories: "Repositories",
@@ -19,6 +19,7 @@ export const BREADCRUMBS: Record<string, string> = {
 const NAV = [
   ["portfolio", "Home", "◇"],
   ["learnings", "Learnings", "✦"],
+  ["coaching", "Coaching", "◎"],
   ["workspaces", "Workspaces", "◈"],
 ] as const;
 
