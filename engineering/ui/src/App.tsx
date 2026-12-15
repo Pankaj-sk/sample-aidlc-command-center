@@ -6,6 +6,7 @@ import { get, put, type Config } from "./api";
 import { Header } from "./chrome/Header";
 import { SetupDialog } from "./chrome/SetupDialog";
 import { SubBar } from "./chrome/SubBar";
+import { GuideTour } from "./chrome/GuideTour";
 import { applyTheme } from "./chrome/ThemeSwitch";
 import { HealthPage } from "./health/HealthPage";
 import { Home } from "./home/Home";
@@ -92,6 +93,7 @@ export function App() {
       <div className={live.connected ? "cc-app" : "cc-app disconnected"}>
       <Header route={route} config={config} onTheme={onTheme} onSettings={() => setSetup({ open: true, first: false })} onToast={setToast} />
       <SubBar route={route} focused={focused} replay={route.view === "intent" ? replay : null} onToggleRail={toggleRail} />
+      <GuideTour view={route.view} />
       <div className="page">
         <div className="main">
           {route.view === "home"

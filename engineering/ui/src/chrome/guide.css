@@ -1,0 +1,14 @@
+.cc-guide-layer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, .45); }
+.cc-guide-ring { position: fixed; border: 2px solid #5aa9ff; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); pointer-events: none; transition: all .15s ease; }
+.cc-guide-pop { position: fixed; width: 360px; max-width: calc(100vw - 24px); background: var(--surface, #161b22); color: inherit; border: 1px solid var(--border, #334); border-radius: 12px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+.cc-guide-pop.is-center { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 440px; }
+.cc-guide-pop h2 { margin: 2px 0 8px; font-size: 1.05rem; }
+.cc-guide-pop p { margin: 0 0 12px; line-height: 1.45; font-size: .9rem; }
+.cc-guide-step { font-size: .75rem !important; opacity: .7; margin: 0 !important; text-transform: uppercase; letter-spacing: .04em; }
+.cc-guide-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cc-guide-actions button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border, #334); background: transparent; color: inherit; cursor: pointer; margin-left: 6px; }
+.cc-guide-actions button.is-primary { background: #5aa9ff; border-color: #5aa9ff; color: #0b1220; font-weight: 600; }
+.cc-guide-help { position: fixed; right: 18px; bottom: 18px; z-index: 900; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--border, #334); background: var(--surface, #161b22); color: inherit; font-weight: 700; font-size: 1rem; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+.cc-guide-tip { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 899; max-width: min(720px, calc(100vw - 120px)); display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: 10px; border: 1px solid #5aa9ff66; background: var(--surface, #161b22); font-size: .88rem; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
+.cc-guide-tip button { border: 0; background: transparent; color: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .cc-guide-ring { transition: none; } }
