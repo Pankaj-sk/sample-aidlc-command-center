@@ -24,6 +24,7 @@ export async function repositoryRequest(req: Request, url: URL, principal: Princ
         category: p.get("category") ?? undefined, cellWorkspace: p.get("cellWorkspace") ?? undefined, cellStage: p.get("cellStage") ?? undefined,
       }, req.signal), format);
     }
+    if (path === "/api/leadership/pull-requests") return json(store.pullRequests(principal));
     if (path === "/api/leadership/coaching") return json(store.coaching(principal, {
       repository: p.get("repository") ?? undefined, q: p.get("q") ?? undefined
     }));

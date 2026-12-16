@@ -1,0 +1,11 @@
+.cc-review { margin: 24px 28px; border: 1px solid var(--border, #334); border-radius: 10px; padding: 14px 18px; display: grid; gap: 8px; }
+.cc-review h2 { margin: 0; font-size: 1.05rem; display: flex; gap: 8px; align-items: center; }
+.cc-review-count { font-size: .8rem; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border, #334); }
+.cc-review-note { margin: 0; font-size: .85rem; opacity: .75; }
+.cc-review-warn { margin: 0; font-size: .85rem; color: #e3b341; }
+.cc-review-repo h3 { margin: 8px 0 4px; font-size: .95rem; }
+.cc-review ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.cc-review li { display: grid; gap: 2px; }
+.cc-review-tag { margin-left: 8px; font-size: .7rem; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border, #334); opacity: .85; }
+.cc-review-tag.is-aidlc { border-color: #5aa9ff; color: #5aa9ff; }
+.cc-review-meta { font-size: .78rem; opacity: .7; }

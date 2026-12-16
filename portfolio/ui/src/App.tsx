@@ -40,6 +40,8 @@ import { IntentListView } from "./views/IntentListView";
 import { intentLayout, intentListHref, intentListState } from "./views/IntentViews";
 import { LearningsOptionsView, LearningsView } from "./views/LearningsView";
 import { CoachingView } from "./views/CoachingView";
+import { InReviewPanel } from "./views/InReviewPanel";
+import "./styles/in-review.css";
 import "./styles/coaching.css";
 import { GuideTour } from "./chrome/GuideTour";
 import "./styles/guide.css";
@@ -138,7 +140,7 @@ function ViewContent({ app, initiativeProps, onLoaded }: { app: PortfolioApp; in
   const refresh = { refreshKey: reload, onLoaded };
   const link = (id: string) => dialogs.openLinker(id);
   switch (view) {
-    case "portfolio": return <OverviewView />;
+    case "portfolio": return <><OverviewView /><InReviewPanel /></>;
     case "intents": return <IntentListView />;
     case "attention": return <IntentListView attention />;
     case "sessions": return <SessionsView />;

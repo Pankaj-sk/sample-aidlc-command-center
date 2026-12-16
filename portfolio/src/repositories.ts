@@ -9,7 +9,14 @@ import { currentIntents, intentSummary, leadershipOverview, sessionRows } from "
 import { InitiativeStore } from "./initiatives.ts";
 import { derive } from "./derive.ts";
 import { canRead, type Principal } from "./store.ts";
-import type { ProviderRepositoryRef } from "./provider-adapters.ts";
+import type { ProviderRepositoryRef, PullRequest } from "./provider-adapters.ts";
+
+/** What the last pull request read found. `permission_needed` means the connection cannot read pull requests, which never fails a sync. */
+export interface PullRequestState {
+  state: "ok" | "permission_needed" | "unsupported" | "error";
+  message: string; fetchedAt: string; pullRequests: PullRequest[];
+}
+const PULL_REQUEST_REFRESH_MS = 5 * 60 * 1000;
 import { linkTarget, providerBranchUrl, providerEvidenceUrl, providerGitAccess, providerRepositoryUrl } from "./provider-git.ts";
 import { ProviderAdapters } from "./provider-adapters.ts";
 import { credentialsFor } from "./provider-auth.ts";
@@ -73,6 +80,9 @@ export class RepositoryStore {
       CREATE TABLE IF NOT EXISTS repository_actor_logins (
         repository_id TEXT NOT NULL REFERENCES repositories(id), email TEXT NOT NULL,
         login TEXT NOT NULL, avatar_url TEXT NOT NULL, PRIMARY KEY(repository_id,email));
+      CREATE TABLE IF NOT EXISTS repository_pull_requests (
+        repository_id TEXT PRIMARY KEY REFERENCES repositories(id), state TEXT NOT NULL,
+        message TEXT NOT NULL, fetched_at TEXT NOT NULL, payload TEXT NOT NULL);
     `);
     this.groups = new InitiativeStore(this.db, () => this.all());
   }
@@ -151,6 +161,16 @@ export class RepositoryStore {
       set: (email, value) => { this.db.query("INSERT OR REPLACE INTO repository_actor_logins VALUES (?,?,?,?)").run(repositoryId, email, value.login, value.avatarUrl); }
     };
   }
+  /** Open pull requests last read for a repository, kept apart from the default-branch audit view. */
+  pullRequestState(repositoryId: string): PullRequestState | null {
+    const row = this.db.query("SELECT state,message,fetched_at,payload FROM repository_pull_requests WHERE repository_id=?")
+      .get(repositoryId) as { state: PullRequestState["state"]; message: string; fetched_at: string; payload: string } | null;
+    return row ? { state: row.state, message: row.message, fetchedAt: row.fetched_at, pullRequests: JSON.parse(row.payload) } : null;
+  }
+  savePullRequests(repositoryId: string, value: PullRequestState) {
+    this.db.query("INSERT OR REPLACE INTO repository_pull_requests VALUES (?,?,?,?,?)")
+      .run(repositoryId, value.state, value.message, value.fetchedAt, JSON.stringify(value.pullRequests));
+  }
   publication() {
     return { id: Number((this.db.query("SELECT value FROM progress_metadata WHERE key='publication'").get() as any).value),
       at: (this.db.query("SELECT value FROM progress_metadata WHERE key='published_at'").get() as any).value || null };
@@ -220,6 +240,18 @@ export class RepositoryStore {
       initiativeGroups: this.groups.list(principal).initiatives.map(g => ({ id: g.id, name: g.name, intentIds: g.intentIds })),
       publication: this.publication(),
       repositories: visible.map(r => this.summary(r, principal)) };
+  }
+  // Open pull requests for the repositories this principal may read, with their AI-DLC changes.
+  pullRequests(principal: Principal) {
+    const repositories = [];
+    for (const record of this.visible(principal)) {
+      const found = this.pullRequestState(record.repository.id);
+      if (!found && record.repository.provider?.provider !== "github") continue;
+      repositories.push({ repository: { id: record.repository.id, name: record.repository.name, url: record.repository.provider?.webUrl ?? null },
+        state: found?.state ?? "pending", message: found?.message ?? "", fetchedAt: found?.fetchedAt ?? null,
+        pullRequests: (found?.pullRequests ?? []).map(({ headSha: _sha, ...pr }) => pr) });
+    }
+    return { repositories, total: repositories.reduce((n, r) => n + r.pullRequests.length, 0) };
   }
   // Interview coaching evidence for every intent this principal may read.
   coaching(principal: Principal, filters: { repository?: string; q?: string } = {}) {
@@ -403,6 +435,33 @@ export class RepositoryService {
       return this.adapters.commitAuthor(connection, await credentials.resolve(connection.id, { repository: ref.key }), ref.key, sha);
     };
   }
+  /**
+   * Read-only: refreshes the open pull requests of a GitHub repository, at most every five minutes unless forced.
+   * Never throws. A refusal means the connection lacks the Pull requests: read permission, which is recorded as
+   * `permission_needed` so every other feature keeps working.
+   */
+  async refreshPullRequests(repository: Repository, force = false): Promise<void> {
+    const ref = repository.provider;
+    if (!ref || ref.provider !== "github") return;
+    const previous = this.store.pullRequestState(repository.id);
+    if (!force && previous && Date.now() - Date.parse(previous.fetchedAt) < PULL_REQUEST_REFRESH_MS) return;
+    const save = (state: PullRequestState["state"], message: string, pullRequests: PullRequest[] = []) =>
+      this.store.savePullRequests(repository.id, { state, message, fetchedAt: now(), pullRequests });
+    try {
+      const credentials = credentialsFor(this.store.data), connection = credentials.vault.get(ref.connectionId);
+      if (connection.provider !== ref.provider || connection.host !== ref.host || connection.namespace.toLowerCase() !== ref.namespace.toLowerCase()) {
+        return save("error", "The saved connection no longer matches this repository.");
+      }
+      const secret = await credentials.resolve(connection.id, { repository: ref.key });
+      save("ok", "", await this.adapters.pullRequests(connection, secret, ref.key));
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "";
+      if (code === "provider_access_denied" || code === "provider_token_rejected" || code === "provider_not_found")
+        save("permission_needed", "Grant the GitHub App or token Pull requests: read access to show open pull requests.");
+      else if (code === "provider_rate_limit") save("error", "GitHub is limiting requests. Pull requests will refresh later.", previous?.pullRequests ?? []);
+      else save("error", "Pull requests could not be read.", previous?.pullRequests ?? []);
+    }
+  }
   async register(input: any, principal: Principal, provider?: ProviderRepositoryRef): Promise<RepositoryRecord> {
     if (principal.role !== "admin") fail("forbidden", "Administrator access is required to connect repositories.", 403);
     const source = normalizeLocation(input?.location);
@@ -455,6 +514,8 @@ export class RepositoryService {
     this.store.status(id, { state: "syncing", lastAttempt: now(), error: null, processed: 0, toProcess: 0 });
     try {
       const history = await fetchHistory(this.store.data, { ...record.repository, head: record.status.head }, controller.signal);
+      if (this.stopped) throw new Error("Repository service stopped.");
+      await this.refreshPullRequests(record.repository, history.head !== record.status.head);
       if (this.stopped) throw new Error("Repository service stopped.");
       if (history.head === record.status.head && record.audit?.version === AUDIT_READER_VERSION) {
         this.store.status(id, { state: "ready", lastSynced: now(), error: null, newCommits: 0,
