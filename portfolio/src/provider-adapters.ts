@@ -187,6 +187,38 @@ function normalizeRepository(c: ConnectionInput, r: any): ProviderRepository {
   return { key, name, fullName: `${project}/${name}`, description: String(r.project?.description || ""), private: r.project?.visibility !== "public",
     archived: false, disabled: !!r.isDisabled, defaultBranch: r.defaultBranch?.replace(/^refs\/heads\//, "") || null, cloneUrl: webUrl, webUrl };
 }
+export const MAX_PULL_REQUESTS = 20;
+export interface PullRequest {
+  number: number; title: string; url: string; draft: boolean; author: string | null;
+  headRef: string; baseRef: string; headSha: string; updatedAt: string | null;
+  touchesAidlc: boolean; intents: string[]; stages: string[];
+}
+/** Validates one item of GitHub's pull request list. Returns null for anything unusable. */
+export function normalizePullRequest(r: any): Omit<PullRequest, "touchesAidlc" | "intents" | "stages"> | null {
+  const number = Number(r?.number), url = r?.html_url, headSha = r?.head?.sha;
+  if (!Number.isInteger(number) || number <= 0) return null;
+  if (typeof url !== "string" || !url.startsWith("https://")) return null;
+  if (typeof headSha !== "string" || !/^[a-f0-9]{40}$/.test(headSha)) return null;
+  const text = (v: unknown, max: number) => typeof v === "string" ? v.slice(0, max) : "";
+  const author = authorLogin({ author: r?.user })?.login ?? null;
+  return { number, title: text(r?.title, 300) || `#${number}`, url, draft: r?.draft === true, author,
+    headRef: text(r?.head?.ref, 255), baseRef: text(r?.base?.ref, 255), headSha,
+    updatedAt: typeof r?.updated_at === "string" ? r.updated_at : null };
+}
+/** Which AI-DLC intents and stages a set of changed file paths touches. */
+export function aidlcChanges(paths: string[]): { touchesAidlc: boolean; intents: string[]; stages: string[] } {
+  const intents = new Set<string>(), stages = new Set<string>();
+  let touches = false;
+  for (const path of paths) {
+    const m = /^(?:.*\/)?aidlc\/spaces\/[^/]+\/intents\/([^/]+)\/(.*)$/.exec(path);
+    if (/(^|\/)aidlc\//.test(path)) touches = true;
+    if (!m || m[1]!.startsWith(".") || m[1] === "intents.json") continue;
+    intents.add(m[1]!);
+    const parts = m[2]!.split("/");
+    if (parts.length >= 3 && ["ideation", "inception", "construction", "operation"].includes(parts[0]!)) stages.add(parts[1]!);
+  }
+  return { touchesAidlc: touches, intents: [...intents].sort(), stages: [...stages].sort() };
+}
 /** Validates the `author` object of a GitHub commit response. Anything else is not a usable login. */
 export function authorLogin(body: any): { login: string; avatarUrl?: string } | null {
   const author = body?.author, login = author?.login, avatar = author?.avatar_url;
@@ -204,6 +236,26 @@ export class ProviderAdapters {
     if (c.provider !== "github" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return null;
     const { body } = await this.get(c, secret, `repos/${segment(c.namespace)}/${segment(repositoryKey(repository))}/commits/${sha}`);
     return authorLogin(body);
+  }
+  /**
+   * GitHub only: open pull requests (newest updated first, capped) with the AI-DLC intents each one changes.
+   * Read-only; needs the Pull requests: read permission. Returns [] for other providers.
+   */
+  async pullRequests(c: ConnectionInput, secret: ProviderSecret | null, repository: string, limit = MAX_PULL_REQUESTS): Promise<PullRequest[]> {
+    if (c.provider !== "github") return [];
+    const base = `repos/${segment(c.namespace)}/${segment(repositoryKey(repository))}/pulls`;
+    const cap = Math.max(1, Math.min(MAX_PULL_REQUESTS, limit));
+    const { body } = await this.get(c, secret, `${base}?state=open&sort=updated&direction=desc&per_page=${cap}`);
+    if (!Array.isArray(body)) fail("provider_response", "GitHub returned an invalid pull request list.", 503);
+    const out: PullRequest[] = [];
+    for (const raw of body.slice(0, cap)) {
+      const pr = normalizePullRequest(raw);
+      if (!pr) continue;
+      const files = await this.get(c, secret, `${base}/${pr.number}/files?per_page=100`);
+      const paths = Array.isArray(files.body) ? files.body.map((f: any) => String(f?.filename ?? "")) : [];
+      out.push({ ...pr, ...aidlcChanges(paths) });
+    }
+    return out;
   }
   async repositories(c: ConnectionInput, secret: ProviderSecret | null, cursor?: string | null): Promise<RepositoryPage> {
     if (c.provider === "bitbucket") {
