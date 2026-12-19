@@ -36,7 +36,8 @@ test("a sync reads open pull requests and keeps them apart from the audit view",
   const state = kept.get("r1")!;
   expect(state.state).toBe("ok");
   expect(state.pullRequests[0]).toMatchObject({ number: 9, intents: ["alpha"], stages: ["requirements-analysis"], touchesAidlc: true });
-  expect(calls.length).toBe(2);
+  // the pull request list, its changed files, then check runs and commit statuses for its head
+  expect(calls.length).toBe(4);
 });
 
 test("a missing Pull requests permission is recorded as permission_needed and never throws", async () => {
@@ -77,4 +78,56 @@ test("repositories without a GitHub connection are skipped without any request",
   await service.refreshPullRequests({ id: "r3" } as any);
   expect(calls.length).toBe(0);
   expect(kept.size).toBe(0);
+});
+
+// CI status
+import { summarizeCi } from "../src/provider-adapters.ts";
+const run = (name: string, status: string, conclusion: string | null, url = "https://github.com/acme/checkout/runs/1") =>
+  ({ name, status, conclusion, html_url: url });
+
+test("summarizeCi: failing outranks running, which outranks passing, and no checks is none", () => {
+  expect(summarizeCi({ check_runs: [] }, { statuses: [] })).toEqual({ state: "none", total: 0, failing: [] });
+  expect(summarizeCi({ check_runs: [run("build", "completed", "success"), run("lint", "completed", "skipped")] }, {}).state).toBe("passing");
+  expect(summarizeCi({ check_runs: [run("build", "completed", "success"), run("test", "in_progress", null)] }, {}).state).toBe("running");
+  const failing = summarizeCi({ check_runs: [run("build", "completed", "success"), run("test", "completed", "failure"), run("e2e", "queued", null)] }, {});
+  expect(failing.state).toBe("failing");
+  expect(failing.failing).toEqual([{ name: "test", url: "https://github.com/acme/checkout/runs/1" }]);
+});
+
+test("summarizeCi: legacy commit statuses count, and unsafe links are dropped", () => {
+  const s = summarizeCi({ check_runs: [] }, { statuses: [
+    { context: "ci/old", state: "failure", target_url: "javascript:alert(1)" }, { context: "ci/slow", state: "pending" }, { context: "ci/ok", state: "success" }] });
+  expect(s.state).toBe("failing");
+  expect(s.total).toBe(3);
+  expect(s.failing).toEqual([{ name: "ci/old", url: null }]);
+  expect(summarizeCi({ check_runs: [run("a", "completed", "cancelled")] }, {}).state).toBe("passing");
+});
+
+test("a sync attaches CI to the default branch and every pull request", async () => {
+  const { service, kept, repository } = wired(url => {
+    if (url.includes("/check-runs")) return ok({ check_runs: [run("build", "completed", url.includes(sha(7)) ? "failure" : "success")] });
+    if (url.includes("/status")) return ok({ statuses: [] });
+    return url.includes("/files") ? ok([]) : ok([pr(7), pr(8)]);
+  });
+  await service.refreshPullRequests(repository, true, sha(99));
+  const state = kept.get("r1")!;
+  expect(state.headCi!.state).toBe("passing");
+  expect(state.pullRequests.map(p => [p.number, p.ci!.state])).toEqual([[7, "failing"], [8, "passing"]]);
+  expect(state.ciNote).toBe("");
+});
+
+test("a missing Checks permission is noted once, and the pull requests are still listed", async () => {
+  let checkCalls = 0;
+  const { service, kept, repository } = wired(url => {
+    if (url.includes("/check-runs") || url.includes("/status")) { checkCalls++; throw new AppError("provider_access_denied", "denied", 403); }
+    return url.includes("/files") ? ok([]) : ok([pr(1), pr(2), pr(3)]);
+  });
+  await service.refreshPullRequests(repository, true, sha(99));
+  const state = kept.get("r1")!;
+  expect(state.state).toBe("ok");
+  expect(state.pullRequests.length).toBe(3);
+  expect(state.pullRequests.every(p => p.ci === null)).toBe(true);
+  expect(state.headCi).toBeNull();
+  expect(state.ciNote).toContain("Checks: read");
+  expect(checkCalls).toBe(1);
 });

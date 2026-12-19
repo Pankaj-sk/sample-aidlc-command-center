@@ -9,3 +9,9 @@
 .cc-review-tag { margin-left: 8px; font-size: .7rem; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border, #334); opacity: .85; }
 .cc-review-tag.is-aidlc { border-color: #5aa9ff; color: #5aa9ff; }
 .cc-review-meta { font-size: .78rem; opacity: .7; }
+.cc-ci { display: inline-flex; gap: 6px; align-items: baseline; margin-left: 8px; font-size: .75rem; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border, #334); }
+.cc-ci.is-passing { color: #3fb950; border-color: #3fb95066; }
+.cc-ci.is-failing { color: #f85149; border-color: #f8514966; }
+.cc-ci.is-running { color: #e3b341; border-color: #e3b34166; }
+.cc-ci-list { display: inline-flex; gap: 8px; }
+.cc-ci-list a { color: inherit; text-decoration: underline; }

@@ -4,11 +4,31 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 
+type Ci = { state: "passing" | "failing" | "running" | "none"; total: number; failing: Array<{ name: string; url: string | null }> };
 type Pull = {
   number: number; title: string; url: string; draft: boolean; author: string | null; headRef: string; baseRef: string;
-  updatedAt: string | null; touchesAidlc: boolean; intents: string[]; stages: string[];
+  updatedAt: string | null; touchesAidlc: boolean; intents: string[]; stages: string[]; ci?: Ci | null;
 };
-type Repo = { repository: { id: string; name: string; url: string | null }; state: string; message: string; fetchedAt: string | null; pullRequests: Pull[] };
+type Repo = { repository: { id: string; name: string; url: string | null }; state: string; message: string; fetchedAt: string | null;
+  headCi: Ci | null; ciNote: string; pullRequests: Pull[] };
+
+const CI_TEXT: Record<Ci["state"], string> = { passing: "Checks passing", failing: "Checks failing", running: "Checks running", none: "No checks" };
+function CiBadge({ ci, label }: { ci: Ci | null | undefined; label?: string }) {
+  if (!ci || ci.state === "none") return null;
+  return (
+    <span className={`cc-ci is-${ci.state}`} title={ci.failing.map(f => f.name).join(", ") || undefined}>
+      <span aria-hidden="true">{ci.state === "passing" ? "✓" : ci.state === "failing" ? "✗" : "●"}</span>
+      {label ? `${label}: ` : ""}{CI_TEXT[ci.state]}
+      {ci.state === "failing" && ci.failing.length > 0 && (
+        <span className="cc-ci-list">
+          {ci.failing.map(f => f.url
+            ? <a key={f.name} href={f.url} target="_blank" rel="noopener noreferrer">{f.name}</a>
+            : <span key={f.name}>{f.name}</span>)}
+        </span>
+      )}
+    </span>
+  );
+}
 type Data = { repositories: Repo[]; total: number };
 
 const when = (iso: string | null) => iso ? iso.slice(0, 10) : "";
@@ -24,6 +44,8 @@ export function InReviewPanel() {
       {data.repositories.map(repo => (
         <div key={repo.repository.id} className="cc-review-repo">
           <h3>{repo.repository.url ? <a href={repo.repository.url} target="_blank" rel="noopener noreferrer">{repo.repository.name}</a> : repo.repository.name}</h3>
+          {repo.headCi && <p className="cc-review-note"><CiBadge ci={repo.headCi} label="Default branch" /></p>}
+          {repo.ciNote && <p className="cc-review-warn" role="status">{repo.ciNote}</p>}
           {repo.state === "permission_needed" && <p className="cc-review-warn" role="status">{repo.message}</p>}
           {repo.state === "error" && <p className="cc-review-warn" role="status">{repo.message}</p>}
           {repo.state === "pending" && <p className="cc-review-note">Pull requests have not been read yet.</p>}
@@ -34,6 +56,7 @@ export function InReviewPanel() {
                 <a href={pr.url} target="_blank" rel="noopener noreferrer">#{pr.number} {pr.title}</a>
                 {pr.draft && <span className="cc-review-tag">draft</span>}
                 {pr.touchesAidlc && <span className="cc-review-tag is-aidlc">AI-DLC</span>}
+                <CiBadge ci={pr.ci} />
                 <span className="cc-review-meta">
                   {pr.author ? `${pr.author} · ` : ""}{pr.headRef} → {pr.baseRef}{pr.updatedAt ? ` · updated ${when(pr.updatedAt)}` : ""}
                 </span>

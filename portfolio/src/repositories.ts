@@ -9,12 +9,14 @@ import { currentIntents, intentSummary, leadershipOverview, sessionRows } from "
 import { InitiativeStore } from "./initiatives.ts";
 import { derive } from "./derive.ts";
 import { canRead, type Principal } from "./store.ts";
-import type { ProviderRepositoryRef, PullRequest } from "./provider-adapters.ts";
+import type { CiSummary, ProviderRepositoryRef, PullRequest } from "./provider-adapters.ts";
 
 /** What the last pull request read found. `permission_needed` means the connection cannot read pull requests, which never fails a sync. */
 export interface PullRequestState {
   state: "ok" | "permission_needed" | "unsupported" | "error";
   message: string; fetchedAt: string; pullRequests: PullRequest[];
+  /** CI for the default-branch head, and whether reading checks was allowed. */
+  headCi?: CiSummary | null; ciNote?: string;
 }
 const PULL_REQUEST_REFRESH_MS = 5 * 60 * 1000;
 import { linkTarget, providerBranchUrl, providerEvidenceUrl, providerGitAccess, providerRepositoryUrl } from "./provider-git.ts";
@@ -165,11 +167,18 @@ export class RepositoryStore {
   pullRequestState(repositoryId: string): PullRequestState | null {
     const row = this.db.query("SELECT state,message,fetched_at,payload FROM repository_pull_requests WHERE repository_id=?")
       .get(repositoryId) as { state: PullRequestState["state"]; message: string; fetched_at: string; payload: string } | null;
-    return row ? { state: row.state, message: row.message, fetchedAt: row.fetched_at, pullRequests: JSON.parse(row.payload) } : null;
+    if (!row) return null;
+    // Earlier rows stored a bare array of pull requests; newer rows also carry the default-branch CI.
+    const body = JSON.parse(row.payload);
+    const extra: { pullRequests: PullRequest[]; headCi?: CiSummary | null; ciNote?: string } =
+      Array.isArray(body) ? { pullRequests: body } : body;
+    return { state: row.state, message: row.message, fetchedAt: row.fetched_at, pullRequests: extra.pullRequests ?? [],
+      ...(extra.headCi !== undefined ? { headCi: extra.headCi } : {}), ...(extra.ciNote ? { ciNote: extra.ciNote } : {}) };
   }
   savePullRequests(repositoryId: string, value: PullRequestState) {
     this.db.query("INSERT OR REPLACE INTO repository_pull_requests VALUES (?,?,?,?,?)")
-      .run(repositoryId, value.state, value.message, value.fetchedAt, JSON.stringify(value.pullRequests));
+      .run(repositoryId, value.state, value.message, value.fetchedAt,
+        JSON.stringify({ pullRequests: value.pullRequests, headCi: value.headCi ?? null, ciNote: value.ciNote ?? "" }));
   }
   publication() {
     return { id: Number((this.db.query("SELECT value FROM progress_metadata WHERE key='publication'").get() as any).value),
@@ -249,6 +258,7 @@ export class RepositoryStore {
       if (!found && record.repository.provider?.provider !== "github") continue;
       repositories.push({ repository: { id: record.repository.id, name: record.repository.name, url: record.repository.provider?.webUrl ?? null },
         state: found?.state ?? "pending", message: found?.message ?? "", fetchedAt: found?.fetchedAt ?? null,
+        headCi: found?.headCi ?? null, ciNote: found?.ciNote ?? "",
         pullRequests: (found?.pullRequests ?? []).map(({ headSha: _sha, ...pr }) => pr) });
     }
     return { repositories, total: repositories.reduce((n, r) => n + r.pullRequests.length, 0) };
@@ -440,20 +450,36 @@ export class RepositoryService {
    * Never throws. A refusal means the connection lacks the Pull requests: read permission, which is recorded as
    * `permission_needed` so every other feature keeps working.
    */
-  async refreshPullRequests(repository: Repository, force = false): Promise<void> {
+  async refreshPullRequests(repository: Repository, force = false, head: string | null = null): Promise<void> {
     const ref = repository.provider;
     if (!ref || ref.provider !== "github") return;
     const previous = this.store.pullRequestState(repository.id);
     if (!force && previous && Date.now() - Date.parse(previous.fetchedAt) < PULL_REQUEST_REFRESH_MS) return;
-    const save = (state: PullRequestState["state"], message: string, pullRequests: PullRequest[] = []) =>
-      this.store.savePullRequests(repository.id, { state, message, fetchedAt: now(), pullRequests });
+    const save = (state: PullRequestState["state"], message: string, pullRequests: PullRequest[] = [], ci: Partial<PullRequestState> = {}) =>
+      this.store.savePullRequests(repository.id, { state, message, fetchedAt: now(), pullRequests, ...ci });
     try {
       const credentials = credentialsFor(this.store.data), connection = credentials.vault.get(ref.connectionId);
       if (connection.provider !== ref.provider || connection.host !== ref.host || connection.namespace.toLowerCase() !== ref.namespace.toLowerCase()) {
         return save("error", "The saved connection no longer matches this repository.");
       }
       const secret = await credentials.resolve(connection.id, { repository: ref.key });
-      save("ok", "", await this.adapters.pullRequests(connection, secret, ref.key));
+      const pullRequests = await this.adapters.pullRequests(connection, secret, ref.key);
+      // CI is best effort: a refusal here (no Checks permission) must not hide the pull requests.
+      let ciNote = "", headCi: CiSummary | null = null, denied = false;
+      const readCi = async (sha: string): Promise<CiSummary | null> => {
+        if (denied) return null;
+        try { return await this.adapters.ciStatus(connection, secret, ref.key, sha); }
+        catch (error) {
+          const code = (error as { code?: string }).code ?? "";
+          if (code === "provider_access_denied" || code === "provider_token_rejected" || code === "provider_not_found") {
+            denied = true; ciNote = "Grant Checks: read and Commit statuses: read to show CI results.";
+          }
+          return null;
+        }
+      };
+      if (head) headCi = await readCi(head);
+      for (const pr of pullRequests) pr.ci = await readCi(pr.headSha);
+      save("ok", "", pullRequests, { headCi, ciNote });
     } catch (error) {
       const code = (error as { code?: string }).code ?? "";
       if (code === "provider_access_denied" || code === "provider_token_rejected" || code === "provider_not_found")
@@ -515,7 +541,7 @@ export class RepositoryService {
     try {
       const history = await fetchHistory(this.store.data, { ...record.repository, head: record.status.head }, controller.signal);
       if (this.stopped) throw new Error("Repository service stopped.");
-      await this.refreshPullRequests(record.repository, history.head !== record.status.head);
+      await this.refreshPullRequests(record.repository, history.head !== record.status.head, history.head);
       if (this.stopped) throw new Error("Repository service stopped.");
       if (history.head === record.status.head && record.audit?.version === AUDIT_READER_VERSION) {
         this.store.status(id, { state: "ready", lastSynced: now(), error: null, newCommits: 0,

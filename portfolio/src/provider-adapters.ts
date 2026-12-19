@@ -188,10 +188,36 @@ function normalizeRepository(c: ConnectionInput, r: any): ProviderRepository {
     archived: false, disabled: !!r.isDisabled, defaultBranch: r.defaultBranch?.replace(/^refs\/heads\//, "") || null, cloneUrl: webUrl, webUrl };
 }
 export const MAX_PULL_REQUESTS = 20;
+export interface CiFailure { name: string; url: string | null }
+/** The combined result of GitHub check runs and commit statuses for one commit. */
+export interface CiSummary { state: "passing" | "failing" | "running" | "none"; total: number; failing: CiFailure[] }
+const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure"]);
+const PASSED = new Set(["success", "neutral", "skipped"]);
+const httpsOrNull = (v: unknown) => typeof v === "string" && v.startsWith("https://") ? v : null;
+/** Combines `check-runs` and the legacy combined `status` response. Failing outranks running, which outranks passing. */
+export function summarizeCi(checkRuns: any, combinedStatus: any): CiSummary {
+  const runs: any[] = Array.isArray(checkRuns?.check_runs) ? checkRuns.check_runs : [];
+  const statuses: any[] = Array.isArray(combinedStatus?.statuses) ? combinedStatus.statuses : [];
+  const failing: CiFailure[] = [];
+  let running = false, total = 0;
+  for (const run of runs) {
+    total++;
+    if (run?.status !== "completed") { running = true; continue; }
+    if (FAILED.has(String(run?.conclusion))) failing.push({ name: String(run?.name ?? "check").slice(0, 120), url: httpsOrNull(run?.html_url) });
+    else if (!PASSED.has(String(run?.conclusion)) && run?.conclusion !== "cancelled" && run?.conclusion !== "stale") running = true;
+  }
+  for (const s of statuses) {
+    total++;
+    if (s?.state === "failure" || s?.state === "error") failing.push({ name: String(s?.context ?? "status").slice(0, 120), url: httpsOrNull(s?.target_url) });
+    else if (s?.state === "pending") running = true;
+  }
+  const state = total === 0 ? "none" : failing.length ? "failing" : running ? "running" : "passing";
+  return { state, total, failing: failing.slice(0, 10) };
+}
 export interface PullRequest {
   number: number; title: string; url: string; draft: boolean; author: string | null;
   headRef: string; baseRef: string; headSha: string; updatedAt: string | null;
-  touchesAidlc: boolean; intents: string[]; stages: string[];
+  touchesAidlc: boolean; intents: string[]; stages: string[]; ci?: CiSummary | null;
 }
 /** Validates one item of GitHub's pull request list. Returns null for anything unusable. */
 export function normalizePullRequest(r: any): Omit<PullRequest, "touchesAidlc" | "intents" | "stages"> | null {
@@ -236,6 +262,17 @@ export class ProviderAdapters {
     if (c.provider !== "github" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return null;
     const { body } = await this.get(c, secret, `repos/${segment(c.namespace)}/${segment(repositoryKey(repository))}/commits/${sha}`);
     return authorLogin(body);
+  }
+  /**
+   * GitHub only: check runs and commit statuses for one commit, combined. Read-only; needs Checks: read and
+   * Commit statuses: read. Returns null for other providers or a malformed commit id.
+   */
+  async ciStatus(c: ConnectionInput, secret: ProviderSecret | null, repository: string, sha: string): Promise<CiSummary | null> {
+    if (c.provider !== "github" || !/^[a-f0-9]{40}$/.test(sha)) return null;
+    const base = `repos/${segment(c.namespace)}/${segment(repositoryKey(repository))}/commits/${sha}`;
+    const runs = await this.get(c, secret, `${base}/check-runs?per_page=100`);
+    const status = await this.get(c, secret, `${base}/status?per_page=100`);
+    return summarizeCi(runs.body, status.body);
   }
   /**
    * GitHub only: open pull requests (newest updated first, capped) with the AI-DLC intents each one changes.
